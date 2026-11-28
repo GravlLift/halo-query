@@ -24,7 +24,7 @@ export function useLeaderboardProvider(): ReadWriteLeaderboardProvider {
       TFunction extends keyof ReadWriteLeaderboardProvider,
     >(
       fn: TFunction,
-      args: Parameters<ReadWriteLeaderboardProvider[TFunction]>
+      args: Parameters<ReadWriteLeaderboardProvider[TFunction]>,
     ): ReturnType<ReadWriteLeaderboardProvider[TFunction]> {
       const callId = Math.random();
       const abort = () => {
@@ -62,8 +62,8 @@ export function useLeaderboardProvider(): ReadWriteLeaderboardProvider {
           retryEverythingPolicy.execute(async () =>
             callLeaderboardProviderFn(
               prop as keyof ReadWriteLeaderboardProvider,
-              args as any
-            )
+              args as any,
+            ),
           );
       },
     });
@@ -86,7 +86,7 @@ export function useLeaderboardProvider(): ReadWriteLeaderboardProvider {
             error: unknown;
             forceReload: boolean;
           }
-      >
+      >,
     ): void => {
       const promise = callMap.get(event.data.callId);
       if (!promise) {
@@ -104,7 +104,7 @@ export function useLeaderboardProvider(): ReadWriteLeaderboardProvider {
             workerRef.current.removeEventListener('message', messageHandler);
 
             workerRef.current = new Worker(
-              new URL('./worker.ts', import.meta.url)
+              new URL('./worker.ts', import.meta.url),
             );
             workerRestarts++;
           } else {
