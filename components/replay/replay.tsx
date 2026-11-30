@@ -104,6 +104,7 @@ export default function Replay({
   const maxX = backgroundSpec?.maxX;
   const minY = backgroundSpec?.minY;
   const maxY = backgroundSpec?.maxY;
+  const xToYUnitRatio = backgroundSpec?.xToYUnitRatio;
   const points = useMemo(
     () => (state.status === 'ready' ? state.replay.at(timeMs) : []),
     [state, timeMs],
@@ -118,7 +119,7 @@ export default function Replay({
       maxY === undefined
     )
       return;
-    const spec = { image: imageName, minX, maxX, minY, maxY };
+    const spec = { image: imageName, minX, maxX, minY, maxY, xToYUnitRatio };
     const image = new Image();
     image.onload = () =>
       setBackground({
@@ -130,7 +131,7 @@ export default function Replay({
     return () => {
       image.onload = null;
     };
-  }, [imageName, minX, maxX, minY, maxY]);
+  }, [imageName, minX, maxX, minY, maxY, xToYUnitRatio]);
 
   useEffect(() => () => abortRef.current?.abort(), []);
 

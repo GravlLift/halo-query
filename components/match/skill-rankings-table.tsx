@@ -75,15 +75,14 @@ function ExplainMissingSkill({
 }
 
 function ActualVsExpectedDisplay({
+  counterfactualStat,
   player,
   stat,
 }: {
+  counterfactualStat: number | 'NaN' | undefined;
   player: PlayerMatchHistoryStatsSkill['MatchStats']['Players'][number];
   stat: 'Kills' | 'Deaths';
 }) {
-  let counterfactualStat =
-    player.Skill?.Counterfactuals?.SelfCounterfactuals[stat];
-
   if (typeof counterfactualStat !== 'number') {
     counterfactualStat =
       player.Skill && isValidStatPerformance(player.Skill.StatPerformances)
@@ -122,6 +121,61 @@ function ActualVsExpectedDisplay({
       </Box>
     </Flex>
   );
+}
+
+function modeMmrImpliedStat(
+  skill: MatchSkill<1 | 0> | undefined,
+  skillValue: number | null | undefined,
+  stat: 'Kills' | 'Deaths',
+) {
+  if (
+    skillValue == null ||
+    !Number.isFinite(skillValue) ||
+    !skill ||
+    !isValidCounterfactual(skill.Counterfactuals, stat)
+  ) {
+    return undefined;
+  }
+
+  const tiers = skill.Counterfactuals.TierCounterfactuals;
+  let lowerTier: keyof typeof tiers = 'Bronze';
+  let upperTier: keyof typeof tiers = 'Silver';
+  let rankFloor = 0;
+  if (skillValue >= 1200) {
+    lowerTier = 'Diamond';
+    upperTier = 'Onyx';
+    rankFloor = 1200;
+  } else if (skillValue >= 900) {
+    lowerTier = 'Platinum';
+    upperTier = 'Diamond';
+    rankFloor = 900;
+  } else if (skillValue >= 600) {
+    lowerTier = 'Gold';
+    upperTier = 'Platinum';
+    rankFloor = 600;
+  } else if (skillValue >= 300) {
+    lowerTier = 'Silver';
+    upperTier = 'Gold';
+    rankFloor = 300;
+  }
+
+  const lower = tiers[lowerTier][stat];
+  const upper = tiers[upperTier][stat];
+  if (
+    typeof lower !== 'number' ||
+    typeof upper !== 'number' ||
+    !Number.isFinite(lower) ||
+    !Number.isFinite(upper)
+  ) {
+    return undefined;
+  }
+  const denominator = upper - lower;
+  if (denominator === 0 || !Number.isFinite(denominator)) {
+    return undefined;
+  }
+
+  const result = lower + ((skillValue - rankFloor) / 300) * (upper - lower);
+  return Number.isFinite(result) ? result : undefined;
 }
 
 export default function SkillRankingsTable({
@@ -173,16 +227,16 @@ export default function SkillRankingsTable({
                     </Tooltip>
                   </Table.ColumnHeader>
                   <Table.ColumnHeader rowSpan={2}>
-                    <Tooltip content="Expected Skill Rank, adjusting for party size">
-                      ESR (Party Adjusted)
+                    <Tooltip content="Matchmaking Rank (adjusts for party size)">
+                      MMR
                     </Tooltip>
                   </Table.ColumnHeader>
                 </>
               ) : null}
-              <Table.ColumnHeader colSpan={tierCounterfactualsExist ? 4 : 2}>
+              <Table.ColumnHeader colSpan={tierCounterfactualsExist ? 3 : 2}>
                 Kills
               </Table.ColumnHeader>
-              <Table.ColumnHeader colSpan={tierCounterfactualsExist ? 4 : 2}>
+              <Table.ColumnHeader colSpan={tierCounterfactualsExist ? 3 : 2}>
                 Deaths
               </Table.ColumnHeader>
             </Table.Row>
@@ -201,11 +255,6 @@ export default function SkillRankingsTable({
               <Table.ColumnHeader>
                 <Tooltip content="Expected Kills">Expected</Tooltip>
               </Table.ColumnHeader>
-              {tierCounterfactualsExist ? (
-                <Table.ColumnHeader>
-                  <Tooltip content="Expected Skill Rank - Kills">ESR-K</Tooltip>
-                </Table.ColumnHeader>
-              ) : null}
               <Table.ColumnHeader>
                 <Tooltip content="Actual Kills">Actual</Tooltip>
               </Table.ColumnHeader>
@@ -219,13 +268,6 @@ export default function SkillRankingsTable({
               <Table.ColumnHeader>
                 <Tooltip content="Expected Deaths">Expected</Tooltip>
               </Table.ColumnHeader>
-              {tierCounterfactualsExist ? (
-                <Table.ColumnHeader>
-                  <Tooltip content="Expected Skill Rank - Deaths">
-                    ESR-D
-                  </Tooltip>
-                </Table.ColumnHeader>
-              ) : null}
               <Table.ColumnHeader>
                 <Tooltip content="Actual Deaths">Actual</Tooltip>
               </Table.ColumnHeader>
@@ -275,6 +317,19 @@ export default function SkillRankingsTable({
                     const recoveredPlayer = recoveryResult.players.find((p2) =>
                       compareXuids(p2.xuid, p.PlayerId),
                     );
+
+                    const modeMmrImplied = {
+                      Kills: modeMmrImpliedStat(
+                        p.Skill,
+                        recoveredPlayer?.modeMmrSkill,
+                        'Kills',
+                      ),
+                      Deaths: modeMmrImpliedStat(
+                        p.Skill,
+                        recoveredPlayer?.modeMmrSkill,
+                        'Deaths',
+                      ),
+                    };
 
                     return (
                       <Table.Row
@@ -367,24 +422,22 @@ export default function SkillRankingsTable({
                           </>
                         ) : null}
                         <Table.Cell textAlign="end">
-                          {toFixed343(
-                            p.Skill?.Counterfactuals?.SelfCounterfactuals.Kills,
-                          )}
-                        </Table.Cell>
-                        {tierCounterfactualsExist ? (
-                          <Table.Cell textAlign="end">
-                            {skillRank(p.Skill, 'Kills', 'Expected')?.toFixed(
-                              2,
-                            ) ?? (
-                              <ExplainMissingSkill
-                                skill={p.Skill}
-                                stat="Kills"
-                              />
+                          {modeMmrImplied?.Kills?.toFixed(2) ??
+                            toFixed343(
+                              p.Skill?.Counterfactuals?.SelfCounterfactuals
+                                .Kills,
                             )}
-                          </Table.Cell>
-                        ) : null}
+                        </Table.Cell>
                         <Table.Cell textAlign="end">
-                          <ActualVsExpectedDisplay player={p} stat="Kills" />
+                          <ActualVsExpectedDisplay
+                            player={p}
+                            stat="Kills"
+                            counterfactualStat={
+                              modeMmrImplied?.Kills ??
+                              p.Skill?.Counterfactuals?.SelfCounterfactuals
+                                .Kills
+                            }
+                          />
                         </Table.Cell>
                         {tierCounterfactualsExist ? (
                           <Table.Cell textAlign="end">
@@ -399,25 +452,22 @@ export default function SkillRankingsTable({
                           </Table.Cell>
                         ) : null}
                         <Table.Cell textAlign="end">
-                          {toFixed343(
-                            p.Skill?.Counterfactuals?.SelfCounterfactuals
-                              .Deaths,
-                          )}
-                        </Table.Cell>
-                        {tierCounterfactualsExist ? (
-                          <Table.Cell textAlign="end">
-                            {skillRank(p.Skill, 'Deaths', 'Expected')?.toFixed(
-                              2,
-                            ) ?? (
-                              <ExplainMissingSkill
-                                skill={p.Skill}
-                                stat="Deaths"
-                              />
+                          {modeMmrImplied?.Deaths?.toFixed(2) ??
+                            toFixed343(
+                              p.Skill?.Counterfactuals?.SelfCounterfactuals
+                                .Deaths,
                             )}
-                          </Table.Cell>
-                        ) : null}
+                        </Table.Cell>
                         <Table.Cell textAlign="end">
-                          <ActualVsExpectedDisplay player={p} stat="Deaths" />
+                          <ActualVsExpectedDisplay
+                            player={p}
+                            stat="Deaths"
+                            counterfactualStat={
+                              modeMmrImplied?.Deaths ??
+                              p.Skill?.Counterfactuals?.SelfCounterfactuals
+                                .Deaths
+                            }
+                          />
                         </Table.Cell>
                         {tierCounterfactualsExist ? (
                           <Table.Cell textAlign="end">

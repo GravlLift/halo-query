@@ -190,6 +190,7 @@ export default function MiniMap({
             bounds={background?.content ?? state.replay.bounds}
             size={size}
             view={view}
+            xToYUnitRatio={background?.xToYUnitRatio}
           />
         )}
         <Flex

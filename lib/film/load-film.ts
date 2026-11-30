@@ -324,27 +324,27 @@ export async function decodeFilmData(
       ? records.worldObjects
       : { births: [], samples: [], drops: [] };
   let carries: ObjectiveCarries = {};
-  if (!data.records) {
-    const timeline =
-      projectFlagTimeline(data, positions, objectives) ??
-      projectOddballTimeline(data, positions, objectives);
-    if (timeline) carries = { timeline };
-  }
+  const timeline =
+    projectFlagTimeline(data, positions, objectives) ??
+    projectOddballTimeline(data, positions, objectives);
+  if (timeline) carries = { timeline };
   if (scan.births.length > 0 || scan.drops.length > 0) {
     const flagHomes = objectives
       .filter((o) => o.role === 'flag_spawn')
       .map((o) => ({ team: o.team, x: o.x, y: o.y }));
     const skull = buildSkullObject(scan);
-    carries = {
-      objects:
-        category === GameVariantCategory.MultiplayerCtf
-          ? buildFlagObjects(scan, flagHomes)
-          : skull
-            ? [skull]
-            : [],
-      carryEvents: records.carryEvents,
-      reach: metersToFilm > 0 ? CARRY_REACH_M * metersToFilm : undefined,
-    };
+    const objects =
+      category === GameVariantCategory.MultiplayerCtf
+        ? buildFlagObjects(scan, flagHomes)
+        : skull
+          ? [skull]
+          : [];
+    if (objects.length > 0)
+      carries = {
+        objects,
+        carryEvents: records.carryEvents,
+        reach: metersToFilm > 0 ? CARRY_REACH_M * metersToFilm : undefined,
+      };
   }
 
   const teamEvents = (

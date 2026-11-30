@@ -20,10 +20,12 @@ export default function MiniMapDrawing({
   bounds,
   size,
   view,
+  xToYUnitRatio,
 }: {
   bounds: MapBounds;
   size: MapSize;
   view: MapView;
+  xToYUnitRatio?: number;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [drawing, setDrawing] = useState(false);
@@ -34,9 +36,15 @@ export default function MiniMapDrawing({
     pointerId: number;
     points: number[][];
     color: string;
-    scale: number;
+    scaleX: number;
+    scaleY: number;
   } | null>(null);
-  const { toScreen, scale } = mapTransform(bounds, size, view);
+  const { toScreen, scale, scaleX } = mapTransform(
+    bounds,
+    size,
+    view,
+    xToYUnitRatio,
+  );
   const [originX, originY] = toScreen(0, 0);
 
   const updateStroke = (event: PointerEvent<SVGSVGElement>, last = false) => {
@@ -44,8 +52,8 @@ export default function MiniMapDrawing({
     if (!stroke || stroke.pointerId !== event.pointerId) return;
     const rect = event.currentTarget.getBoundingClientRect();
     stroke.points.push([
-      ((event.clientX - rect.left - originX) / scale) * stroke.scale,
-      ((originY - (event.clientY - rect.top)) / scale) * stroke.scale,
+      event.clientX - rect.left - originX,
+      originY - (event.clientY - rect.top),
     ]);
     const outline = getStroke(stroke.points, {
       size: 4,
@@ -56,8 +64,9 @@ export default function MiniMapDrawing({
       color: stroke.color,
       path: outline.length
         ? `M${outline
-            .map((point) =>
-              point.map((coordinate) => coordinate / stroke.scale).join(','),
+            .map(
+              ([horizontal, vertical]) =>
+                `${horizontal / stroke.scaleX},${vertical / stroke.scaleY}`,
             )
             .join('L')}Z`
         : '',
@@ -91,7 +100,8 @@ export default function MiniMapDrawing({
             pointerId: event.pointerId,
             points: [],
             color,
-            scale,
+            scaleX,
+            scaleY: scale,
           };
           updateStroke(event);
         }}
@@ -108,7 +118,7 @@ export default function MiniMapDrawing({
           setDraft(null);
         }}
       >
-        <g transform={`matrix(${scale} 0 0 ${-scale} ${originX} ${originY})`}>
+        <g transform={`matrix(${scaleX} 0 0 ${-scale} ${originX} ${originY})`}>
           {strokes.map((stroke, index) => (
             <path key={index} d={stroke.path} fill={stroke.color} />
           ))}
