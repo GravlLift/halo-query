@@ -223,11 +223,7 @@ export function PlaylistTabContent({
         CsrRewardChartProps)['skills'][number];
     })
     .filter(
-      (
-        s,
-      ): s is (PlaylistSkillRankChartProps &
-        PlaylistSkillRankByModeChartProps &
-        CsrRewardChartProps)['skills'][number] =>
+      (s) =>
         s.skill != null &&
         'Bronze' in s.skill.Counterfactuals.TierCounterfactuals,
     );

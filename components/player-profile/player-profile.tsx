@@ -100,6 +100,9 @@ function usePlaylists(
       setLoading(true);
       try {
         const playlistIds = serviceRecord?.Subqueries.PlaylistAssetIds ?? [];
+        let csrCalendarPromise:
+          | ReturnType<typeof haloInfiniteClient.getCsrSeasonCalendar>
+          | undefined;
         await Promise.allSettled(
           playlistIds.map(async (playlistId) => {
             const playlistInfo = await playlistCache.get(
@@ -107,13 +110,14 @@ function usePlaylists(
               navigationStartSignal,
             );
             if (playlistInfo.HasCsr) {
-              const csrCalendar = await waypointXboxRequestPolicy.execute(
-                (ctx) =>
-                  haloInfiniteClient.getCsrSeasonCalendar({
-                    signal: ctx.signal,
-                  }),
-                navigationStartSignal,
-              );
+              const csrCalendar = await (csrCalendarPromise ??=
+                waypointXboxRequestPolicy.execute(
+                  (ctx) =>
+                    haloInfiniteClient.getCsrSeasonCalendar({
+                      signal: ctx.signal,
+                    }),
+                  navigationStartSignal,
+                ));
               const [lifetimeCsr, playlistAsset] = await Promise.allSettled([
                 waypointXboxRequestPolicy
                   .execute(
