@@ -17,7 +17,11 @@ import {
   type TwitchVideoInfo,
 } from './twitch';
 import { overlapOffsetSec } from './media-timing';
-import { type MediaOffsetProps, offsetStorageKey, useMediaOffset } from './use-media-offset';
+import {
+  type MediaOffsetProps,
+  offsetStorageKey,
+  useMediaOffset,
+} from './use-media-offset';
 import {
   type MediaPlayerAdapter,
   type ReplayPlaybackProps,
@@ -61,14 +65,15 @@ export function TwitchMediaItem({
   initialOffsetSec,
   onOffsetChange,
   ...playback
-}: ReplayPlaybackProps & MediaOffsetProps & {
-  video: TwitchVideo;
-  matchId: string;
-  matchStartMs: number;
-  matchDurationMs: number;
-  onRemove: () => void;
-  dragHandleProps: HTMLAttributes<HTMLButtonElement>;
-}) {
+}: ReplayPlaybackProps &
+  MediaOffsetProps & {
+    video: TwitchVideo;
+    matchId: string;
+    matchStartMs: number;
+    matchDurationMs: number;
+    onRemove: () => void;
+    dragHandleProps: HTMLAttributes<HTMLButtonElement>;
+  }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [player, setPlayer] = useState<MediaPlayerAdapter>();
   const [loadError, setLoadError] = useState<string>();

@@ -18,7 +18,11 @@ import {
   recordingStartMs,
   targetMediaTime,
 } from './media-timing';
-import { type MediaOffsetProps, offsetStorageKey, useMediaOffset } from './use-media-offset';
+import {
+  type MediaOffsetProps,
+  offsetStorageKey,
+  useMediaOffset,
+} from './use-media-offset';
 import type { ReplayPlaybackProps } from './use-media-sync';
 
 export const VIDEO_EXTENSIONS = ['.mp4', '.mkv', '.webm', '.mov'];
@@ -65,15 +69,16 @@ export function FileMediaItem({
   initialOffsetSec: importedOffsetSec,
   onOffsetChange,
   ...playback
-}: ReplayPlaybackProps & MediaOffsetProps & {
-  file: File;
-  timingObject: ITimingObject | undefined;
-  matchId: string;
-  matchStartMs: number;
-  matchDurationMs: number;
-  onRemove: () => void;
-  dragHandleProps: HTMLAttributes<HTMLButtonElement>;
-}) {
+}: ReplayPlaybackProps &
+  MediaOffsetProps & {
+    file: File;
+    timingObject: ITimingObject | undefined;
+    matchId: string;
+    matchStartMs: number;
+    matchDurationMs: number;
+    onRemove: () => void;
+    dragHandleProps: HTMLAttributes<HTMLButtonElement>;
+  }) {
   const [url, setUrl] = useState<string>();
   const [player, setPlayer] = useState<HTMLMediaElement>();
   const programmaticSeek = useRef(false);
