@@ -9,22 +9,34 @@ import {
   HStack,
   IconButton,
   Portal,
+  Progress,
   Select,
   Slider,
+  Text,
 } from '@chakra-ui/react';
 import { ProgressiveMatch } from '@gravllift/halo-helpers';
-import { Volume2, Volume1, VolumeX } from 'lucide-react';
+import { Download, Volume2, Volume1, VolumeX } from 'lucide-react';
 import { type MutableRefObject, useEffect, useRef, useState } from 'react';
 import type { ITimingObject } from 'timing-object';
 import { MediaItem } from './media-item';
 import { MediaSourceDialog } from './media-source-dialog';
 import { type MediaSource, mediaSourceLabel } from './media-source-picker';
+import {
+  MAX_MEDIA_ITEMS,
+  type MediaConfiguration,
+  saveMediaSource,
+} from './media-configuration';
+import { createMediaBundle, type MediaExportProgress } from './media-bundle';
+import { toaster } from '../../ui/toaster';
 
-const MAX_ITEMS = 4;
+const MAX_ITEMS = MAX_MEDIA_ITEMS;
 
 interface Item {
   id: number;
   source: MediaSource;
+  initialOffsetSec?: number;
+  offsetSec?: number;
+  onOffsetChange: (offset: number) => void;
 }
 
 export interface MediaPanelProps {
@@ -54,6 +66,93 @@ export function MediaPanel({
   const [volume, setVolume] = useState(1);
   const unmutedVolume = useRef(1);
   const [adding, setAdding] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportProgress, setExportProgress] = useState<MediaExportProgress>({
+    completedBytes: 0,
+    totalBytes: 0,
+    finalizing: false,
+  });
+
+  const createItem = (source: MediaSource, offsetSec?: number): Item => {
+    const id = nextId.current++;
+    return {
+      id,
+      source,
+      initialOffsetSec: offsetSec,
+      offsetSec,
+      onOffsetChange: (next) =>
+        setItems((current) => {
+          if (current.find((item) => item.id === id)?.offsetSec === next)
+            return current;
+          return current.map((item) =>
+            item.id === id ? { ...item, offsetSec: next } : item,
+          );
+        }),
+    };
+  };
+
+  const exportConfiguration = async () => {
+    if (exporting) return;
+    setExporting(true);
+    setExportProgress({ completedBytes: 0, totalBytes: 0, finalizing: false });
+    let lastProgressAt = 0;
+    let url: string | undefined;
+    try {
+      const configuration: MediaConfiguration = {
+        version: 1,
+        matchId: match.MatchId,
+        volume,
+        items: items.map((item) => {
+          if (item.offsetSec === undefined)
+            throw new Error(
+              'Wait for media offsets to initialize before exporting.',
+            );
+          return {
+            source: saveMediaSource(item.source),
+            offsetSec: item.offsetSec,
+            audible: audibleIds.includes(item.id),
+          };
+        }),
+      };
+      url = URL.createObjectURL(
+        await createMediaBundle(
+          configuration,
+          items.map((item) => item.source),
+          (progress) => {
+            const now = performance.now();
+            if (
+              progress.completedBytes === 0 ||
+              progress.finalizing ||
+              now - lastProgressAt >= 100
+            ) {
+              lastProgressAt = now;
+              setExportProgress(progress);
+            }
+          },
+        ),
+      );
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `halo-query-media-${match.MatchId}.zip`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } catch (error: unknown) {
+      toaster.create({
+        type: 'error',
+        title: 'Media export failed',
+        description: error instanceof Error ? error.message : String(error),
+        duration: 10000,
+        meta: { closable: true },
+      });
+    } finally {
+      setExporting(false);
+      if (url) {
+        const downloadUrl = url;
+        setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+      }
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -126,20 +225,61 @@ export function MediaPanel({
 
   return (
     <Flex direction="column" gap={2} h="100%" minH={0} pl={2}>
-      <HStack gap={2} flexShrink={0} className="group">
-        {items.length > 0 && (
-          <Button
-            variant={aligning ? 'solid' : undefined}
-            colorPalette={aligning ? 'teal' : undefined}
-            aria-pressed={aligning}
-            disabled={items.length === 0}
-            title="Pause the replay and scrub media directly to adjust offsets"
-            onClick={() => onAligningChange(!aligning)}
-          >
-            {aligning ? 'Done aligning' : 'Manual Alignment'}
-          </Button>
+      <HStack gap={2} flexShrink={0} flexWrap="wrap" className="group">
+        {(items.length > 0 || exporting) && (
+          <>
+            <Button
+              variant={aligning ? 'solid' : undefined}
+              colorPalette={aligning ? 'teal' : undefined}
+              aria-pressed={aligning}
+              disabled={items.length === 0}
+              title="Pause the replay and scrub media directly to adjust offsets"
+              onClick={() => onAligningChange(!aligning)}
+            >
+              {aligning ? 'Done aligning' : 'Manual Alignment'}
+            </Button>
+            <Flex flex={1} />
+            {exporting ? (
+              <Progress.Root
+                aria-label="Media export progress"
+                value={
+                  exportProgress.totalBytes > 0
+                    ? (exportProgress.completedBytes /
+                        exportProgress.totalBytes) *
+                      100
+                    : 0
+                }
+                size="sm"
+                w="180px"
+                minW={0}
+                flexShrink={1}
+              >
+                <HStack justify="space-between" fontSize="xs">
+                  <Progress.Label>
+                    {exportProgress.finalizing ? 'Finalizing' : 'Exporting'}
+                  </Progress.Label>
+                  <Progress.ValueText />
+                </HStack>
+                <Progress.Track>
+                  <Progress.Range />
+                </Progress.Track>
+                <Text fontSize="xs" color="fg.muted">
+                  {(exportProgress.completedBytes / 1024 ** 2).toFixed(1)} /{' '}
+                  {(exportProgress.totalBytes / 1024 ** 2).toFixed(1)} MB
+                </Text>
+              </Progress.Root>
+            ) : (
+              <IconButton
+                aria-label="Export media configuration"
+                title="Export media configuration"
+                disabled={items.some((item) => item.offsetSec === undefined)}
+                onClick={() => void exportConfiguration()}
+              >
+                <Download size={16} />
+              </IconButton>
+            )}
+          </>
         )}
-        <Flex flex={1} />
         {items.length > 0 && (
           <HoverCard.Root
             size="lg"
@@ -226,9 +366,32 @@ export function MediaPanel({
       <MediaSourceDialog
         open={adding}
         onOpenChange={setAdding}
-        onSelect={(source) =>
-          setItems((current) => [...current, { id: nextId.current++, source }])
-        }
+        matchId={match.MatchId}
+        files={items.flatMap(({ source }) =>
+          source.kind === 'file' ? [source.file] : [],
+        )}
+        canAdd={items.length < MAX_ITEMS}
+        onImport={(configuration, sources) => {
+          const next = sources.map((source, index) =>
+            createItem(source, configuration.items[index].offsetSec),
+          );
+          previousItemCount.current = next.length;
+          setItems(next);
+          setAudibleIds(
+            next
+              .filter((_, index) => configuration.items[index].audible)
+              .map((item) => item.id),
+          );
+          setVolume(configuration.volume);
+          unmutedVolume.current = configuration.volume || 1;
+          onAligningChange(false);
+        }}
+        onSelect={(source) => {
+          const item = createItem(source);
+          setItems((current) =>
+            current.length >= MAX_ITEMS ? current : [...current, item],
+          );
+        }}
       />
       <Flex direction="column" gap={2} flex={1} minH={0} overflowY="auto">
         {[...items]
@@ -251,6 +414,8 @@ export function MediaPanel({
                 {...itemProps}
                 timingObject={timingObject}
                 source={item.source}
+                initialOffsetSec={item.initialOffsetSec}
+                onOffsetChange={item.onOffsetChange}
                 matchId={match.MatchId}
                 matchStartMs={Date.parse(match.MatchInfo.StartTime)}
                 aligning={aligning}
@@ -288,12 +453,7 @@ export function MediaPanel({
         <Button
           style={{ order: MAX_ITEMS }}
           aria-label="Add media"
-          title={
-            items.length >= MAX_ITEMS
-              ? `Up to ${MAX_ITEMS} media items`
-              : 'Add a video, audio file, or Twitch VOD'
-          }
-          disabled={items.length >= MAX_ITEMS}
+          title="Add media or import a configuration"
           onClick={() => setAdding(true)}
         >
           Add Media

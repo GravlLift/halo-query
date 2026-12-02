@@ -1,14 +1,23 @@
 import { CloseButton, Dialog, Portal } from '@chakra-ui/react';
+import type { MediaConfiguration } from './media-configuration';
 import { type MediaSource, MediaSourcePicker } from './media-source-picker';
 
 export function MediaSourceDialog({
   open,
   onOpenChange,
   onSelect,
+  matchId,
+  files,
+  canAdd,
+  onImport,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSelect: (source: MediaSource) => void;
+  matchId: string;
+  files: File[];
+  canAdd: boolean;
+  onImport: (configuration: MediaConfiguration, sources: MediaSource[]) => void;
 }) {
   return (
     <Dialog.Root
@@ -31,8 +40,15 @@ export function MediaSourceDialog({
               {/* Mounted only while open so each visit starts with a fresh form. */}
               {open && (
                 <MediaSourcePicker
+                  matchId={matchId}
+                  files={files}
+                  canAdd={canAdd}
                   onSelect={(source) => {
                     onSelect(source);
+                    onOpenChange(false);
+                  }}
+                  onImport={(configuration, sources) => {
+                    onImport(configuration, sources);
                     onOpenChange(false);
                   }}
                 />

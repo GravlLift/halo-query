@@ -17,9 +17,19 @@ export function readSavedOffset(key: string) {
 }
 
 /** Offset state for one media item, persisted to localStorage under `storageKey`. */
-export function useMediaOffset(storageKey: string) {
-  const [offset, setOffset] = useState<number>();
-  const [offsetText, setOffsetText] = useState('');
+export interface MediaOffsetProps {
+  initialOffsetSec?: number;
+  onOffsetChange?: (offset: number) => void;
+}
+
+export function useMediaOffset(
+  storageKey: string,
+  { initialOffsetSec, onOffsetChange }: MediaOffsetProps = {},
+) {
+  const [offset, setOffset] = useState(initialOffsetSec);
+  const [offsetText, setOffsetText] = useState(
+    initialOffsetSec === undefined ? '' : initialOffsetSec.toFixed(2),
+  );
 
   const applyOffset = useCallback((next: number) => {
     const rounded = roundOffset(next);
@@ -30,10 +40,10 @@ export function useMediaOffset(storageKey: string) {
   /** Applies the saved offset if one exists, otherwise the computed fallback. */
   const restoreOrApply = useCallback(
     async (fallback: () => number | Promise<number>) => {
-      const saved = readSavedOffset(storageKey);
+      const saved = initialOffsetSec ?? readSavedOffset(storageKey);
       applyOffset(saved ?? (await fallback()));
     },
-    [storageKey, applyOffset],
+    [storageKey, initialOffsetSec, applyOffset],
   );
 
   const onOffsetInput = useCallback(
@@ -43,6 +53,11 @@ export function useMediaOffset(storageKey: string) {
     },
     [],
   );
+
+  useEffect(() => {
+    if (offset === undefined) return;
+    onOffsetChange?.(offset);
+  }, [offset, onOffsetChange]);
 
   useEffect(() => {
     if (offset === undefined) return;

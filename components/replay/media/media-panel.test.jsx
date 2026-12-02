@@ -7,25 +7,85 @@ import { useMediaSync } from './use-media-sync';
 import { bindFileMediaTiming, FileMediaItem } from './file-media-item';
 import * as mediaItemFrame from './media-item-frame';
 import { setTimingsrc } from 'timingsrc';
+import { useMediaOffset } from './use-media-offset';
+import { parseMediaConfiguration, resolveMediaSources, saveMediaSource } from './media-configuration';
+import { createMediaBundle, readMediaBundle } from './media-bundle';
+import { toaster } from '../../ui/toaster';
+import cssesc from 'cssesc';
 
+jest.mock('../../ui/toaster', () => ({ toaster: { create: jest.fn() } }));
 jest.mock('./media-item', () => ({ MediaItem: jest.fn(() => null) }));
-jest.mock('./media-source-dialog', () => ({
-  MediaSourceDialog: ({ onSelect }) => (
-    <button onClick={() => onSelect({ kind: 'file', file: { name: 'test.mp4' } })}>
-      Select media
-    </button>
-  ),
+jest.mock('./media-bundle', () => ({
+  ...jest.requireActual('./media-bundle'),
+  createMediaBundle: jest.fn(async (configuration) => new Blob([JSON.stringify(configuration)], { type: 'application/zip' })),
+  readMediaBundle: jest.fn(),
 }));
+async function addMedia(container, count = 1, realTimers = false) {
+  for (let index = 0; index < count; index++) {
+    await act(async () => container.querySelector('[aria-label="Add media"]').click());
+    if (!realTimers) await act(async () => jest.advanceTimersByTimeAsync(50));
+    const input = document.querySelector('[aria-label="Media or configuration files"]');
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File(['media'], 'test.mp4', { type: 'video/mp4', lastModified: 123 })] });
+    await act(async () => input.dispatchEvent(new Event('input', { bubbles: true })));
+    if (!realTimers) await act(async () => jest.advanceTimersByTimeAsync(50));
+  }
+}
+
+describe('media configuration validation', () => {
+  const configuration = {
+    version: 1, matchId: 'match', volume: 0.5,
+    items: [{ source: { kind: 'twitch', url: 'https://www.twitch.tv/videos/123?t=90s' }, offsetSec: -12.34, audible: true }],
+  };
+
+  it('round trips file references and Twitch URL timestamps', () => {
+    const file = new File(['media'], 'test.mp4', { type: 'video/mp4', lastModified: 123 });
+    const saved = {
+      ...configuration,
+      items: [configuration.items[0], { source: saveMediaSource({ kind: 'file', file }), offsetSec: 50, audible: false }],
+    };
+    const parsed = parseMediaConfiguration(JSON.stringify(saved), 'match');
+    expect(parsed).toEqual(saved);
+    expect(resolveMediaSources(parsed, [file])).toEqual([
+      { kind: 'twitch', video: { id: '123', startSec: 90 } }, { kind: 'file', file },
+    ]);
+    expect(resolveMediaSources(parsed, [new File(['wrong size'], 'test.mp4')])[1]).toBeUndefined();
+    expect(saveMediaSource({ kind: 'twitch', video: { id: '123', startSec: 90 } })).toEqual(configuration.items[0].source);
+  });
+
+  it.each([
+    null,
+    { ...configuration, version: 2 },
+    { ...configuration, volume: 1.5 },
+    { ...configuration, items: Array(5).fill(configuration.items[0]) },
+    { ...configuration, items: [{ ...configuration.items[0], offsetSec: null }] },
+    { ...configuration, items: [{ ...configuration.items[0], audible: 'true' }] },
+    { ...configuration, items: [{ ...configuration.items[0], source: { kind: 'twitch', url: 'https://example.com/videos/123' } }] },
+    { ...configuration, items: [{ ...configuration.items[0], source: { kind: 'file', name: 'x', size: -1, lastModified: 1, type: '' } }] },
+  ])('rejects invalid configuration %j', (invalid) => {
+    expect(() => parseMediaConfiguration(JSON.stringify(invalid), 'match')).toThrow();
+  });
+
+  it('rejects another match and malformed JSON', () => {
+    expect(() => parseMediaConfiguration(JSON.stringify(configuration), 'another-match')).toThrow('different match');
+    expect(() => parseMediaConfiguration('{', 'match')).toThrow();
+  });
+});
 
 describe('media audio hover card', () => {
   let container;
   let root;
   let originalScrollTo;
+  let originalCSS;
 
   beforeEach(() => {
     jest.useFakeTimers();
     MediaItem.mockClear();
+    createMediaBundle.mockClear();
+    readMediaBundle.mockReset();
+    toaster.create.mockClear();
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    originalCSS = globalThis.CSS;
+    globalThis.CSS = { ...originalCSS, escape: (value) => cssesc(value, { isIdentifier: true }) };
     originalScrollTo = HTMLElement.prototype.scrollTo;
     HTMLElement.prototype.scrollTo = jest.fn();
     globalThis.ResizeObserver = class {
@@ -43,7 +103,294 @@ describe('media audio hover card', () => {
     container.remove();
     jest.useRealTimers();
     HTMLElement.prototype.scrollTo = originalScrollTo;
+    globalThis.CSS = originalCSS;
     delete globalThis.ResizeObserver;
+  });
+
+  it('exports a media bundle and restores it in a fresh session without relinking', async () => {
+    jest.useRealTimers();
+    const originalCreate = URL.createObjectURL;
+    const originalRevoke = URL.revokeObjectURL;
+    let downloaded;
+    URL.createObjectURL = jest.fn((blob) => { downloaded = blob; return 'blob:configuration'; });
+    URL.revokeObjectURL = jest.fn();
+    const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const props = {
+      clock: { current: 0 }, timeMs: 0, playing: false, speed: 1,
+      waiting: false, aligning: false, onAligningChange: jest.fn(),
+      match: { MatchId: 'match', MatchInfo: { StartTime: '2024-01-01' } }, matchDurationMs: 100000,
+    };
+    try {
+      await act(async () => root.render(<ChakraProvider value={defaultSystem}><MediaPanel {...props} /></ChakraProvider>));
+      await addMedia(container, 2, true);
+      let items = MediaItem.mock.calls.slice(-2).map(([item]) => item);
+      expect(container.querySelector('[aria-label="Export media configuration"]').disabled).toBe(true);
+      await act(async () => { items[0].onOffsetChange(12.34); items[1].onOffsetChange(-45.67); });
+      items = MediaItem.mock.calls.slice(-2).map(([item]) => item);
+      await act(async () => items[0].dragHandleProps.onKeyDown({ key: 'ArrowDown', preventDefault() {} }));
+      await act(async () => container.querySelector('[aria-label="Mute media"]').click());
+      jest.useFakeTimers();
+      await act(async () => container.querySelector('[aria-label="Export media configuration"]').click());
+      expect(click).toHaveBeenCalledTimes(1);
+      expect(click.mock.instances[0].download).toBe('halo-query-media-match.zip');
+      await act(async () => jest.advanceTimersByTime(1000));
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:configuration');
+      jest.useRealTimers();
+      const text = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsText(downloaded);
+      });
+      const configuration = parseMediaConfiguration(text, 'match');
+      expect(createMediaBundle).toHaveBeenCalledWith(configuration, items.map((item) => item.source).reverse(), expect.any(Function));
+      expect(configuration.volume).toBe(0);
+      expect(configuration.items.map(({ offsetSec, audible }) => ({ offsetSec, audible }))).toEqual([
+        { offsetSec: -45.67, audible: false }, { offsetSec: 12.34, audible: true },
+      ]);
+      await act(async () => { items[0].onRemove(); items[1].onRemove(); });
+      await act(async () => root.unmount());
+      root = createRoot(container);
+      await act(async () => root.render(<ChakraProvider value={defaultSystem}><MediaPanel {...props} /></ChakraProvider>));
+      expect(container.querySelector('[aria-label="Import media configuration"]')).toBeNull();
+      await act(async () => container.querySelector('[aria-label="Add media"]').click());
+      expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+      expect(document.querySelector('[aria-label="Configuration file"]')).toBeNull();
+      const input = document.querySelector('[aria-label="Media or configuration files"]');
+      const file = new File([downloaded], 'configuration.zip', { type: 'application/zip' });
+      const recordings = configuration.items.map(({ source }) => ({ kind: 'file', file: new File(['media'], source.name, { type: source.type, lastModified: source.lastModified }) }));
+      readMediaBundle.mockResolvedValueOnce({ configuration, sources: recordings });
+      Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+      await act(async () => input.dispatchEvent(new Event('input', { bubbles: true })));
+      expect(document.querySelectorAll('[aria-label="Recording test.mp4"]')).toHaveLength(0);
+      expect(Array.from(document.querySelectorAll('button')).some((button) => button.textContent === 'Replace Media')).toBe(false);
+      expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull();
+      items = MediaItem.mock.calls.slice(-2).map(([item]) => item);
+      expect(items.map((item) => item.initialOffsetSec)).toEqual([-45.67, 12.34]);
+      expect(items.map((item) => item.source.file)).toEqual(recordings.map((source) => source.file));
+      expect(items.map((item) => item.volume)).toEqual([0, 0]);
+      await act(async () => container.querySelector('[aria-label="Unmute media"]').click());
+      expect(MediaItem.mock.calls.slice(-2).map(([item]) => item.volume)).toEqual([0, 1]);
+      expect(props.onAligningChange).toHaveBeenCalledWith(false);
+    } finally {
+      click.mockRestore();
+      URL.createObjectURL = originalCreate;
+      URL.revokeObjectURL = originalRevoke;
+    }
+  });
+
+  it('shows import progress, cancels the reader, ignores late results, and allows retry', async () => {
+    let signal;
+    let reportProgress;
+    let complete;
+    const configuration = {
+      version: 1, matchId: 'match', volume: 0.5,
+      items: [{ source: { kind: 'twitch', url: 'https://www.twitch.tv/videos/123' }, offsetSec: 10, audible: true }],
+    };
+    const restored = { configuration, sources: [{ kind: 'twitch', video: { id: '123' } }] };
+    readMediaBundle.mockImplementationOnce((_, __, abortSignal, onProgress) => {
+      signal = abortSignal;
+      reportProgress = onProgress;
+      return new Promise((resolve) => { complete = resolve; });
+    });
+    await act(async () => root.render(<ChakraProvider value={defaultSystem}><MediaPanel
+      clock={{ current: 0 }} timeMs={0} playing={false} speed={1} waiting={false}
+      aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01' } }} matchDurationMs={0}
+    /></ChakraProvider>));
+    await addMedia(container);
+    const previous = MediaItem.mock.calls.at(-1)[0].source.file;
+    await act(async () => container.querySelector('[aria-label="Add media"]').click());
+    await act(async () => jest.advanceTimersByTimeAsync(50));
+    const select = async () => {
+      const input = document.querySelector('[aria-label="Media or configuration files"]');
+      Object.defineProperty(input, 'files', { configurable: true, value: [new File(['archive'], 'configuration.zip')] });
+      await act(async () => input.dispatchEvent(new Event('input', { bubbles: true })));
+      await act(async () => jest.advanceTimersByTimeAsync(50));
+    };
+    await select();
+    expect(document.querySelector('[aria-label="Media import progress"]')).not.toBeNull();
+    expect(document.querySelector('[aria-label="Media or configuration files"]')).toBeNull();
+    expect(document.querySelector('[aria-label="Twitch VOD URL"]')).toBeNull();
+    await act(async () => {
+      jest.advanceTimersByTime(100);
+      reportProgress({ completedBytes: 5 * 1024 ** 2, totalBytes: 10 * 1024 ** 2, sourceName: 'recording.mp4' });
+    });
+    expect(document.querySelector('[role="progressbar"]').getAttribute('aria-valuenow')).toBe('50');
+    expect(document.body.textContent).toContain('5.0 / 10.0 MB');
+    expect(document.body.textContent).toContain('recording.mp4');
+    await act(async () => document.querySelector('[aria-label="Cancel media import"]').click());
+    expect(signal.aborted).toBe(true);
+    expect(document.querySelector('[aria-label="Media import progress"]')).toBeNull();
+    expect(document.querySelector('[aria-label="Media or configuration files"]')).not.toBeNull();
+    expect(document.querySelector('[aria-label="Twitch VOD URL"]')).not.toBeNull();
+    await act(async () => {
+      reportProgress({ completedBytes: 10 * 1024 ** 2, totalBytes: 10 * 1024 ** 2, sourceName: '' });
+      complete(restored);
+    });
+    expect(Array.from(document.querySelectorAll('button')).some((button) => button.textContent === 'Replace Media')).toBe(false);
+    expect(MediaItem.mock.calls.at(-1)[0].source.file).toBe(previous);
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    readMediaBundle.mockResolvedValueOnce(restored);
+    await select();
+    await act(async () => jest.advanceTimersByTimeAsync(100));
+    expect(MediaItem.mock.calls.at(-1)[0]).toMatchObject({ source: { kind: 'twitch', video: { id: '123' } }, initialOffsetSec: 10 });
+    expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull();
+  });
+
+  it('replaces the export button with progress and shows failures in a toast', async () => {
+    let reportProgress;
+    let fail;
+    createMediaBundle.mockImplementationOnce((_, __, onProgress) => {
+      reportProgress = onProgress;
+      return new Promise((_, reject) => { fail = reject; });
+    });
+    await act(async () => root.render(<ChakraProvider value={defaultSystem}><MediaPanel
+      clock={{ current: 0 }} timeMs={0} playing={false} speed={1} waiting={false}
+      aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01' } }} matchDurationMs={0}
+    /></ChakraProvider>));
+    await addMedia(container);
+    await act(async () => MediaItem.mock.calls.at(-1)[0].onOffsetChange(0));
+    await act(async () => container.querySelector('[aria-label="Export media configuration"]').click());
+    expect(container.querySelector('[aria-label="Export media configuration"]')).toBeNull();
+    expect(container.querySelector('[role="progressbar"]')).not.toBeNull();
+    await act(async () => {
+      jest.advanceTimersByTime(100);
+      reportProgress({ completedBytes: 5 * 1024 ** 2, totalBytes: 10 * 1024 ** 2, finalizing: false });
+    });
+    expect(container.querySelector('[role="progressbar"]').getAttribute('aria-valuenow')).toBe('50');
+    expect(container.textContent).toContain('5.0 / 10.0 MB');
+    await act(async () => reportProgress({ completedBytes: 10 * 1024 ** 2, totalBytes: 10 * 1024 ** 2, finalizing: true }));
+    expect(container.textContent).toContain('Finalizing');
+    await act(async () => fail(new Error('Disk read failed')));
+    expect(toaster.create).toHaveBeenCalledWith(expect.objectContaining({ type: 'error', title: 'Media export failed', description: 'Disk read failed' }));
+    expect(container.querySelector('[role="progressbar"]')).toBeNull();
+    expect(container.querySelector('[aria-label="Export media configuration"]').disabled).toBe(false);
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('imports at the media limit with all audio disabled without enabling the first source', async () => {
+    const configuration = {
+      version: 1, matchId: 'match', volume: 0.35,
+      items: [{ source: { kind: 'twitch', url: 'https://www.twitch.tv/videos/123?t=90s' }, offsetSec: 20, audible: false }],
+    };
+    await act(async () => root.render(<ChakraProvider value={defaultSystem}><MediaPanel
+      clock={{ current: 0 }} timeMs={0} playing={false} speed={1} waiting={false}
+      aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01' } }} matchDurationMs={0}
+    /></ChakraProvider>));
+    await addMedia(container, 4);
+    expect(container.querySelector('[aria-label="Add media"]').disabled).toBe(false);
+    await act(async () => container.querySelector('[aria-label="Add media"]').click());
+    await act(async () => jest.advanceTimersByTimeAsync(50));
+    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+    const input = document.querySelector('[aria-label="Media or configuration files"]');
+    const file = new File(['config'], 'configuration', { type: 'application/json' });
+    file.text = async () => JSON.stringify(configuration);
+    Object.defineProperty(input, 'files', { value: [file] });
+    await act(async () => input.dispatchEvent(new Event('input', { bubbles: true })));
+    await act(async () => jest.advanceTimersByTimeAsync(50));
+    expect(MediaItem.mock.calls.at(-1)[0]).toMatchObject({
+      source: { kind: 'twitch', video: { id: '123', startSec: 90 } }, initialOffsetSec: 20, volume: 0,
+    });
+  });
+
+  it('routes mixed file selections to import and allows retrying invalid configurations', async () => {
+    const recording = new File(['media'], 'test.mp4', { type: 'video/mp4', lastModified: 123 });
+    const configuration = {
+      version: 1, matchId: 'match', volume: 0.5,
+      items: [{ source: saveMediaSource({ kind: 'file', file: recording }), offsetSec: -3, audible: true }],
+    };
+    const configFile = new File(['config'], 'CONFIG.JSON');
+    configFile.text = async () => JSON.stringify(configuration);
+    await act(async () => root.render(<ChakraProvider value={defaultSystem}><MediaPanel
+      clock={{ current: 0 }} timeMs={0} playing={false} speed={1} waiting={false}
+      aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01' } }} matchDurationMs={0}
+    /></ChakraProvider>));
+    await act(async () => container.querySelector('[aria-label="Add media"]').click());
+    await act(async () => jest.advanceTimersByTimeAsync(50));
+    const input = document.querySelector('[aria-label="Media or configuration files"]');
+    expect(input.accept).toContain('.json');
+    const select = async (files) => {
+      const input = document.querySelector('[aria-label="Media or configuration files"]');
+      Object.defineProperty(input, 'files', { configurable: true, value: files });
+      await act(async () => input.dispatchEvent(new Event('input', { bubbles: true })));
+      await act(async () => jest.advanceTimersByTimeAsync(50));
+    };
+    await select([configFile, new File(['config'], 'second.json'), recording]);
+    expect(document.querySelector('[role="alert"]').textContent).toContain('one media configuration');
+    expect(MediaItem).not.toHaveBeenCalled();
+    const invalid = new File(['invalid'], 'invalid.json');
+    invalid.text = async () => '{';
+    await select([invalid]);
+    expect(document.querySelector('[role="alert"]')).not.toBeNull();
+    expect(document.querySelector('[aria-label="Media or configuration files"]')).not.toBeNull();
+    expect(document.querySelector('[aria-label="Twitch VOD URL"]')).not.toBeNull();
+    expect(MediaItem).not.toHaveBeenCalled();
+    await select([configFile, recording]);
+    await act(async () => jest.advanceTimersByTimeAsync(100));
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(document.querySelector('[aria-label="Recording test.mp4"]')).toBeNull();
+    expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull();
+    const imported = MediaItem.mock.calls.at(-1)[0];
+    expect(imported.source.kind).toBe('file');
+    expect(imported.source.file).toBe(recording);
+    expect(imported.initialOffsetSec).toBe(-3);
+    expect(imported.volume).toBe(0.5);
+  });
+
+  it('waits for missing legacy recordings then imports automatically after relinking', async () => {
+    const recording = new File(['media'], 'original.mp4', { type: 'video/mp4', lastModified: 123 });
+    const configuration = {
+      version: 1, matchId: 'match', volume: 0.5,
+      items: [{ source: saveMediaSource({ kind: 'file', file: recording }), offsetSec: -3, audible: true }],
+    };
+    await act(async () => root.render(<ChakraProvider value={defaultSystem}><MediaPanel
+      clock={{ current: 0 }} timeMs={0} playing={false} speed={1} waiting={false}
+      aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01' } }} matchDurationMs={0}
+    /></ChakraProvider>));
+    await act(async () => container.querySelector('[aria-label="Add media"]').click());
+    await act(async () => jest.advanceTimersByTimeAsync(50));
+    const input = document.querySelector('[aria-label="Media or configuration files"]');
+    const file = new File(['config'], 'configuration.json');
+    file.text = async () => JSON.stringify(configuration);
+    Object.defineProperty(input, 'files', { value: [file] });
+    await act(async () => input.dispatchEvent(new Event('input', { bubbles: true })));
+    await act(async () => jest.advanceTimersByTimeAsync(50));
+    expect(MediaItem).not.toHaveBeenCalled();
+    const relink = document.querySelector('[aria-label="Recording original.mp4"]');
+    expect(relink).not.toBeNull();
+    Object.defineProperty(relink, 'files', { configurable: true, value: [new File(['wrong'], 'wrong.mp4')] });
+    await act(async () => relink.dispatchEvent(new Event('change', { bubbles: true })));
+    expect(document.querySelector('[role="alert"]')).not.toBeNull();
+    expect(MediaItem).not.toHaveBeenCalled();
+    Object.defineProperty(relink, 'files', { configurable: true, value: [recording] });
+    await act(async () => relink.dispatchEvent(new Event('change', { bubbles: true })));
+    await act(async () => jest.advanceTimersByTimeAsync(100));
+    expect(MediaItem.mock.calls.at(-1)[0].source.file).toBe(recording);
+    expect(MediaItem.mock.calls.at(-1)[0].initialOffsetSec).toBe(-3);
+    expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull();
+  });
+
+  it('restores imported offsets instead of storage or automatic alignment and reports edits', async () => {
+    localStorage.setItem('imported-offset', '99');
+    const onOffsetChange = jest.fn();
+    const fallback = jest.fn(() => 88);
+    let controls;
+    const Offset = () => {
+      controls = useMediaOffset('imported-offset', { initialOffsetSec: -12.34, onOffsetChange });
+      return null;
+    };
+    try {
+      await act(async () => root.render(<Offset />));
+      expect(controls.offset).toBe(-12.34);
+      await act(async () => controls.restoreOrApply(fallback));
+      expect(fallback).not.toHaveBeenCalled();
+      expect(controls.offset).toBe(-12.34);
+      await act(async () => controls.onOffsetInput({ value: '5.67', valueAsNumber: 5.67 }));
+      expect(onOffsetChange).toHaveBeenLastCalledWith(5.67);
+      expect(localStorage.getItem('imported-offset')).toBe('5.67');
+    } finally {
+      localStorage.removeItem('imported-offset');
+    }
   });
 
   it('reorders media with drag and keyboard without changing the audible source', async () => {
@@ -61,9 +408,7 @@ describe('media audio hover card', () => {
           />
         </ChakraProvider>,
       ));
-      const add = Array.from(container.querySelectorAll('button'))
-        .find((button) => button.textContent === 'Select media');
-      await act(async () => { add.click(); add.click(); add.click(); });
+      await addMedia(container, 3);
       const handles = Array.from(container.querySelectorAll('[draggable="true"]'));
       expect(handles).toHaveLength(3);
       const dataTransfer = { effectAllowed: '', setData: jest.fn() };
@@ -108,10 +453,7 @@ describe('media audio hover card', () => {
         </ChakraProvider>,
       );
     });
-    await act(async () => {
-      container.querySelector('button').click();
-      container.querySelector('button').click();
-    });
+    await addMedia(container, 2);
     expect(MediaItem.mock.calls.slice(-2).map(([item]) => item.volume)).toEqual([1, 0]);
     const trigger = container.querySelector('[aria-label="Mute media"]');
     await act(async () => {
@@ -171,11 +513,14 @@ describe('media audio hover card', () => {
       await jest.advanceTimersByTimeAsync(50);
     });
     expect(MediaItem.mock.calls.slice(-2).map(([item]) => item.volume)).toEqual([0, 0]);
-    await act(async () => {
-      Array.from(container.querySelectorAll('button'))
-        .find((button) => button.textContent === 'Select media').click();
-    });
+    await addMedia(container);
     expect(MediaItem.mock.calls.slice(-3).map(([item]) => item.volume)).toEqual([0, 0, 0]);
+    await act(async () => {
+      trigger.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }));
+      await jest.advanceTimersByTimeAsync(50);
+      if (sourceTrigger.getAttribute('aria-expanded') !== 'true') sourceTrigger.click();
+      await jest.advanceTimersByTimeAsync(50);
+    });
     await act(async () => {
       card.querySelector('[role="option"][data-value="1"]').click();
       await jest.advanceTimersByTimeAsync(50);
@@ -300,10 +645,7 @@ describe('media audio hover card', () => {
       <ChakraProvider value={defaultSystem}><MediaPanel {...next} /></ChakraProvider>,
     );
     await act(async () => render(props));
-    await act(async () => {
-      container.querySelector('button').click();
-      container.querySelector('button').click();
-    });
+    await addMedia(container, 2);
     const items = MediaItem.mock.calls.slice(-2).map(([item]) => item);
     expect(items[0].timingObject).toBe(items[1].timingObject);
     const timing = items[0].timingObject;

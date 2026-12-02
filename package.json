@@ -41,6 +41,7 @@
     "@react-awesome-query-builder/ui": "^6.7.0-alpha.0",
     "@upstash/redis": "^1.41.1",
     "@vercel/kv": "^3.0.0",
+    "@zip.js/zip.js": "^2.25.1",
     "applicationinsights": "^3.12.0",
     "chart.js": "^4.5.1",
     "chartjs-plugin-annotation": "^3.1.0",
@@ -80,6 +81,7 @@
     "@types/nprogress": "^0.2.3",
     "@types/react": "^18.3.4",
     "@types/react-dom": "^18.3.7",
+    "cssesc": "^3.0.0",
     "eslint-config-next": "^15.0.0",
     "typescript": "^5.4.5"
   }

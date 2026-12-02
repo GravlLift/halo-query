@@ -18,7 +18,7 @@ import {
   recordingStartMs,
   targetMediaTime,
 } from './media-timing';
-import { offsetStorageKey, useMediaOffset } from './use-media-offset';
+import { type MediaOffsetProps, offsetStorageKey, useMediaOffset } from './use-media-offset';
 import type { ReplayPlaybackProps } from './use-media-sync';
 
 export const VIDEO_EXTENSIONS = ['.mp4', '.mkv', '.webm', '.mov'];
@@ -62,8 +62,10 @@ export function FileMediaItem({
   matchDurationMs,
   onRemove,
   dragHandleProps,
+  initialOffsetSec: importedOffsetSec,
+  onOffsetChange,
   ...playback
-}: ReplayPlaybackProps & {
+}: ReplayPlaybackProps & MediaOffsetProps & {
   file: File;
   timingObject: ITimingObject | undefined;
   matchId: string;
@@ -84,6 +86,7 @@ export function FileMediaItem({
         matchId,
         `${file.name}:${file.size}:${file.lastModified}`,
       ),
+      { initialOffsetSec: importedOffsetSec, onOffsetChange },
     );
   useEffect(() => {
     if (!player || !timingObject || offset === undefined || playback.aligning)

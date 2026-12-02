@@ -92,6 +92,37 @@ npm run build
 npm run start
 ```
 
+## Replay Media Configurations
+
+The replay media panel's download button exports a self-contained ZIP bundle with
+the full local video/audio recordings and a JSON manifest containing the match ID,
+media order, Twitch VOD URLs, offsets in seconds, enabled audio sources, and master
+volume. Recording bytes, filenames, MIME types, and timestamps are preserved.
+Export is available once all media offsets initialize. While exporting, a progress
+bar shows copied bytes and percentage, followed by finalization; export failures
+appear as dismissible error toasts. Recordings are stored
+without compression or transcoding, so bundle size is roughly their combined size.
+Large bundles may take time and are subject to browser storage/memory limits.
+
+Open Add Media on the same match and drop or select the ZIP using the same upload
+control as video and audio. Once every source is ready, the configuration is applied
+automatically and the modal closes, even in a new session with no recordings
+attached. Twitch VODs remain online references and are not downloaded into the bundle.
+
+Stored recordings are restored as ZIP-backed file slices without reading or copying
+their full contents. Import checks the manifest checksum, local headers, sizes,
+entry ranges, and match ID; it does not scan recording payload checksums. Payload
+corruption may therefore surface only during playback. Keep the ZIP unchanged
+while its recordings are in use. Compressed or encrypted recordings are unsupported.
+
+Importing replaces the file/Twitch pickers with byte progress and a Cancel control.
+Cancel stops import, discards pending media, and restores the pickers without
+changing existing media; read errors also restore the pickers for retry.
+
+Older reference-only JSON configurations are still accepted. Those require local
+recordings already attached, supplied together with the JSON, or selected during
+import; unlike new ZIP exports, they do not embed recording contents.
+
 ## Environment Variables
 
 Use the provided `.env.template` in this repo as the source of truth. Copy it to `.env` (for local dev) or configure the same keys in your hosting provider.

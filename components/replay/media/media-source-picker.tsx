@@ -7,16 +7,25 @@ import {
   Icon,
   Input,
   Separator,
+  Stack,
   Text,
 } from '@chakra-ui/react';
 import { Link, Upload } from 'lucide-react';
 import { useState } from 'react';
 import { AUDIO_EXTENSIONS, VIDEO_EXTENSIONS } from './file-media-item';
 import { parseTwitchVideoUrl, type TwitchVideo } from './twitch';
+import type { MediaConfiguration } from './media-configuration';
+import { MediaConfigurationImport } from './media-configuration-import';
+import { isMediaBundle } from './media-bundle';
 
 const ACCEPTED_TYPES = [
   'video/*',
   'audio/*',
+  'application/json',
+  '.json',
+  'application/zip',
+  'application/x-zip-compressed',
+  '.zip',
   ...VIDEO_EXTENSIONS,
   ...AUDIO_EXTENSIONS,
 ];
@@ -31,13 +40,27 @@ export const mediaSourceLabel = (source: MediaSource) =>
 /** Empty media slot: drop a local file or paste a Twitch VOD URL. */
 export function MediaSourcePicker({
   onSelect,
+  matchId,
+  files,
+  canAdd,
+  onImport,
 }: {
   onSelect: (source: MediaSource) => void;
+  matchId: string;
+  files: File[];
+  canAdd: boolean;
+  onImport: (configuration: MediaConfiguration, sources: MediaSource[]) => void;
 }) {
   const [twitchUrl, setTwitchUrl] = useState('');
   const [twitchError, setTwitchError] = useState<string>();
+  const [fileError, setFileError] = useState<string>();
+  const [configuration, setConfiguration] = useState<{
+    file: File;
+    files: File[];
+  }>();
 
   const submitTwitch = () => {
+    if (!canAdd) return;
     const video = parseTwitchVideoUrl(twitchUrl);
     if (!video) {
       setTwitchError('Enter a Twitch VOD link like twitch.tv/videos/123456.');
@@ -47,76 +70,126 @@ export function MediaSourcePicker({
   };
 
   return (
-    <Grid templateColumns="minmax(0, 1fr) auto minmax(0, 1fr)" gap={2}>
-      <FileUpload.Root
-        maxFiles={5}
-        accept={ACCEPTED_TYPES}
-        alignItems="stretch"
-        minW={0}
-        onFileChange={({ acceptedFiles }) => {
-          for (const file of acceptedFiles) {
-            onSelect({ kind: 'file', file });
-          }
-        }}
-      >
-        <FileUpload.HiddenInput />
-        <FileUpload.Dropzone flex={1} minH="120px" px={3}>
-          <Icon size="md" color="fg.muted">
-            <Upload />
-          </Icon>
-          <FileUpload.DropzoneContent>
-            <Box>Drop video or audio here</Box>
-            <Box color="fg.muted" fontSize="xs">
-              Halo Query will attempt to sync the media to the replay timeline
-            </Box>
-          </FileUpload.DropzoneContent>
-        </FileUpload.Dropzone>
-      </FileUpload.Root>
-      <Separator orientation="vertical" h="full" />
-      <Flex
-        as="form"
-        minW={0}
-        minH="120px"
-        direction="column"
-        align="center"
-        justify="center"
-        gap={2}
-        p={3}
-        borderWidth="1px"
-        borderStyle="dashed"
-        borderColor="border.emphasized"
-        borderRadius="l2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          submitTwitch();
-        }}
-      >
-        <Icon size="md" color="fg.muted">
-          <Link />
-        </Icon>
-        <Text>Paste a Twitch VOD URL</Text>
-        <Flex gap={2} w="full">
-          <Input
-            size="xs"
+    <Stack gap={4}>
+      {!configuration && (
+        <Grid templateColumns="minmax(0, 1fr) auto minmax(0, 1fr)" gap={2}>
+          <FileUpload.Root
+            maxFiles={5}
+            accept={ACCEPTED_TYPES}
+            acceptedFiles={[]}
+            alignItems="stretch"
             minW={0}
-            placeholder="twitch.tv/videos/..."
-            aria-label="Twitch VOD URL"
-            value={twitchUrl}
-            onChange={(e) => {
-              setTwitchUrl(e.currentTarget.value);
-              setTwitchError(undefined);
+            onFileChange={({ acceptedFiles }) => {
+              if (acceptedFiles.length === 0) return;
+              setFileError(undefined);
+              const configurations = acceptedFiles.filter(
+                (file) =>
+                  file.type === 'application/json' ||
+                  file.name.toLowerCase().endsWith('.json') ||
+                  isMediaBundle(file),
+              );
+              if (configurations.length > 1) {
+                setFileError('Select one media configuration at a time.');
+                return;
+              }
+              const mediaFiles = acceptedFiles.filter(
+                (file) => !configurations.includes(file),
+              );
+              if (configurations.length === 1) {
+                setConfiguration({
+                  file: configurations[0],
+                  files: [...files, ...mediaFiles],
+                });
+                return;
+              }
+              if (!canAdd) {
+                setFileError('Media item limit reached.');
+                return;
+              }
+              for (const file of mediaFiles) {
+                onSelect({ kind: 'file', file });
+              }
             }}
-          />
-        </Flex>
-        <Button type="submit" disabled={!twitchUrl.trim()}>
-          Add
-        </Button>
-        {twitchError && (
-          <Text fontSize="xs" color="red.500">
-            {twitchError}
-          </Text>
-        )}
-      </Flex>
-    </Grid>
+          >
+            <FileUpload.HiddenInput aria-label="Media or configuration files" />
+            <FileUpload.Dropzone flex={1} minH="120px" px={3}>
+              <Icon size="md" color="fg.muted">
+                <Upload />
+              </Icon>
+              <FileUpload.DropzoneContent>
+                <Box>Drop video, audio, or configuration here</Box>
+                <Box color="fg.muted" fontSize="xs">
+                  Halo Query will attempt to sync the media to the replay
+                  timeline
+                </Box>
+              </FileUpload.DropzoneContent>
+            </FileUpload.Dropzone>
+          </FileUpload.Root>
+          <Separator orientation="vertical" h="full" />
+          <Flex
+            as="form"
+            minW={0}
+            minH="120px"
+            direction="column"
+            align="center"
+            justify="center"
+            gap={2}
+            p={3}
+            borderWidth="1px"
+            borderStyle="dashed"
+            borderColor="border.emphasized"
+            borderRadius="l2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              submitTwitch();
+            }}
+          >
+            <Icon size="md" color="fg.muted">
+              <Link />
+            </Icon>
+            <Text>Paste a Twitch VOD URL</Text>
+            <Flex gap={2} w="full">
+              <Input
+                size="xs"
+                minW={0}
+                placeholder="twitch.tv/videos/..."
+                aria-label="Twitch VOD URL"
+                value={twitchUrl}
+                onChange={(e) => {
+                  setTwitchUrl(e.currentTarget.value);
+                  setTwitchError(undefined);
+                }}
+              />
+            </Flex>
+            <Button type="submit" disabled={!canAdd || !twitchUrl.trim()}>
+              Add
+            </Button>
+            {twitchError && (
+              <Text fontSize="xs" color="red.500">
+                {twitchError}
+              </Text>
+            )}
+          </Flex>
+        </Grid>
+      )}
+      {fileError && (
+        <Text role="alert" color="red.500">
+          {fileError}
+        </Text>
+      )}
+      {configuration && (
+        <MediaConfigurationImport
+          file={configuration.file}
+          files={configuration.files}
+          matchId={matchId}
+          onImport={onImport}
+          onCancel={() => setConfiguration(undefined)}
+          onError={(message) => {
+            setFileError(message);
+            setConfiguration(undefined);
+          }}
+        />
+      )}
+    </Stack>
   );
 }
