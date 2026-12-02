@@ -22,14 +22,11 @@ import { MediaItem } from './media-item';
 import { MediaSourceDialog } from './media-source-dialog';
 import { type MediaSource, mediaSourceLabel } from './media-source-picker';
 import {
-  MAX_MEDIA_ITEMS,
   type MediaConfiguration,
   saveMediaSource,
 } from './media-configuration';
 import { createMediaBundle, type MediaExportProgress } from './media-bundle';
 import { toaster } from '../../ui/toaster';
-
-const MAX_ITEMS = MAX_MEDIA_ITEMS;
 
 interface Item {
   id: number;
@@ -370,7 +367,6 @@ export function MediaPanel({
         files={items.flatMap(({ source }) =>
           source.kind === 'file' ? [source.file] : [],
         )}
-        canAdd={items.length < MAX_ITEMS}
         onImport={(configuration, sources) => {
           const next = sources.map((source, index) =>
             createItem(source, configuration.items[index].offsetSec),
@@ -388,9 +384,7 @@ export function MediaPanel({
         }}
         onSelect={(source) => {
           const item = createItem(source);
-          setItems((current) =>
-            current.length >= MAX_ITEMS ? current : [...current, item],
-          );
+          setItems((current) => [...current, item]);
         }}
       />
       <Flex direction="column" gap={2} flex={1} minH={0} overflowY="auto">
@@ -451,7 +445,7 @@ export function MediaPanel({
             </Box>
           ))}
         <Button
-          style={{ order: MAX_ITEMS }}
+          style={{ order: items.length }}
           aria-label="Add media"
           title="Add media or import a configuration"
           onClick={() => setAdding(true)}

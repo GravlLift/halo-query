@@ -1,8 +1,6 @@
 import type { MediaSource } from './media-source-picker';
 import { parseTwitchVideoUrl } from './twitch';
 
-export const MAX_MEDIA_ITEMS = 4;
-
 export interface SavedMediaItem {
   source:
     | {
@@ -53,8 +51,7 @@ export function parseMediaConfiguration(
     data.volume < 0 ||
     data.volume > 1 ||
     !('items' in data) ||
-    !Array.isArray(data.items) ||
-    data.items.length > MAX_MEDIA_ITEMS
+    !Array.isArray(data.items)
   )
     throw new Error('Invalid or unsupported media configuration.');
   if (data.matchId !== matchId)

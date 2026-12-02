@@ -1,5 +1,4 @@
 import {
-  MAX_MEDIA_ITEMS,
   type MediaConfiguration,
   parseMediaConfiguration,
 } from './media-configuration';
@@ -105,10 +104,7 @@ export async function readMediaBundle(
   try {
     const entries = await reader.getEntries();
     signal?.throwIfAborted();
-    if (
-      entries.length > MAX_MEDIA_ITEMS + 1 ||
-      new Set(entries.map((entry) => entry.filename)).size !== entries.length
-    )
+    if (new Set(entries.map((entry) => entry.filename)).size !== entries.length)
       throw new Error('Invalid media bundle entries.');
     const manifest = entries.find((entry) => entry.filename === MANIFEST);
     if (

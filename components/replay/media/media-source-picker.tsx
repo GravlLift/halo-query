@@ -42,13 +42,11 @@ export function MediaSourcePicker({
   onSelect,
   matchId,
   files,
-  canAdd,
   onImport,
 }: {
   onSelect: (source: MediaSource) => void;
   matchId: string;
   files: File[];
-  canAdd: boolean;
   onImport: (configuration: MediaConfiguration, sources: MediaSource[]) => void;
 }) {
   const [twitchUrl, setTwitchUrl] = useState('');
@@ -60,7 +58,6 @@ export function MediaSourcePicker({
   }>();
 
   const submitTwitch = () => {
-    if (!canAdd) return;
     const video = parseTwitchVideoUrl(twitchUrl);
     if (!video) {
       setTwitchError('Enter a Twitch VOD link like twitch.tv/videos/123456.');
@@ -100,10 +97,6 @@ export function MediaSourcePicker({
                   file: configurations[0],
                   files: [...files, ...mediaFiles],
                 });
-                return;
-              }
-              if (!canAdd) {
-                setFileError('Media item limit reached.');
                 return;
               }
               for (const file of mediaFiles) {
@@ -161,7 +154,7 @@ export function MediaSourcePicker({
                 }}
               />
             </Flex>
-            <Button type="submit" disabled={!canAdd || !twitchUrl.trim()}>
+            <Button type="submit" disabled={!twitchUrl.trim()}>
               Add
             </Button>
             {twitchError && (

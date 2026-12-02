@@ -8,7 +8,6 @@ export function MediaSourceDialog({
   onSelect,
   matchId,
   files,
-  canAdd,
   onImport,
 }: {
   open: boolean;
@@ -16,7 +15,6 @@ export function MediaSourceDialog({
   onSelect: (source: MediaSource) => void;
   matchId: string;
   files: File[];
-  canAdd: boolean;
   onImport: (configuration: MediaConfiguration, sources: MediaSource[]) => void;
 }) {
   return (
@@ -42,7 +40,6 @@ export function MediaSourceDialog({
                 <MediaSourcePicker
                   matchId={matchId}
                   files={files}
-                  canAdd={canAdd}
                   onSelect={(source) => {
                     onSelect(source);
                     onOpenChange(false);
