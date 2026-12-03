@@ -216,10 +216,6 @@ export async function decodeFilmData(
   };
   const { MapVariant, GameVariantCategory: category } = match.MatchInfo;
   const mapId = MapVariant.AssetId;
-  const mapName =
-    'PublicName' in MapVariant && typeof MapVariant.PublicName === 'string'
-      ? MapVariant.PublicName
-      : (data.level?.name ?? '');
   const objectives = mapObjectivesFor(mapId, category);
   const players = match.Players.flatMap((p) => {
     const xuid = xuidOf(p.PlayerId);
@@ -451,7 +447,7 @@ export async function decodeFilmData(
     flights,
     metersToFilm,
     objectives,
-    mapName,
+    mapId,
     worldObjects: projectWorldObjects(data, positions),
     worldZones,
   };
@@ -478,7 +474,7 @@ export function createMatchReplay(data: ReplayBuildData): MatchReplay {
     flights,
     metersToFilm,
     objectives,
-    mapName,
+    mapId,
     worldObjects = [],
     worldZones,
   } = data;
@@ -538,7 +534,10 @@ export function createMatchReplay(data: ReplayBuildData): MatchReplay {
           : undefined,
       };
     }),
-    map: { objectives, background: mapBackgroundFor(mapName) },
+    map: {
+      objectives,
+      background: mapBackgroundFor(mapId),
+    },
   });
 }
 

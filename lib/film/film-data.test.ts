@@ -85,6 +85,44 @@ function sampleData(): FilmData {
 }
 
 describe('FilmData replay boundary', () => {
+  it('selects the map background by asset ID for localized map names', async () => {
+    const localizedMatch = {
+      ...match,
+      MatchInfo: {
+        ...match.MatchInfo,
+        MapVariant: {
+          AssetId: '4a5e5612-2b2e-4375-a0b3-9335a68815f3',
+          PublicName: 'Soledad: clasificatoria',
+        },
+      },
+    };
+    const decoded = await decodeFilmData(
+      sampleData(), localizedMatch, undefined, undefined, false,
+    );
+    const replay = createMatchReplay(JSON.parse(JSON.stringify(decoded)));
+    assert.equal(
+      replay.map.background?.image,
+      '4a5e5612-2b2e-4375-a0b3-9335a68815f3.webp',
+    );
+  });
+
+  it('does not use the map name when the asset ID is unknown', async () => {
+    const namedMatch = {
+      ...match,
+      MatchInfo: {
+        ...match.MatchInfo,
+        MapVariant: {
+          AssetId: '00000000-0000-0000-0000-000000000000',
+          PublicName: 'Solitude - Ranked',
+        },
+      },
+    };
+    const decoded = await decodeFilmData(
+      sampleData(), namedMatch, undefined, undefined, false,
+    );
+    assert.equal(createMatchReplay(decoded).map.background, undefined);
+  });
+
   it('projects WASM-shaped lives without native records', async () => {
     const data = sampleData();
     const projected = projectFilmData(data);
