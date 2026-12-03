@@ -97,7 +97,11 @@ describe('FilmData replay boundary', () => {
       },
     };
     const decoded = await decodeFilmData(
-      sampleData(), localizedMatch, undefined, undefined, false,
+      sampleData(),
+      localizedMatch,
+      undefined,
+      undefined,
+      false,
     );
     const replay = createMatchReplay(JSON.parse(JSON.stringify(decoded)));
     assert.equal(
@@ -118,7 +122,11 @@ describe('FilmData replay boundary', () => {
       },
     };
     const decoded = await decodeFilmData(
-      sampleData(), namedMatch, undefined, undefined, false,
+      sampleData(),
+      namedMatch,
+      undefined,
+      undefined,
+      false,
     );
     assert.equal(createMatchReplay(decoded).map.background, undefined);
   });
