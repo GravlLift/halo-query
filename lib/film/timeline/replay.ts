@@ -162,6 +162,8 @@ export interface Replay {
   players: { actor: number; xuid?: string; gamertag?: string; team?: number }[];
   /** Extent of every sampled position, for fitting a view. */
   bounds: ReplayBounds;
+  /** First recorded tick when the in-game clock starts running. */
+  gameClockStartMs?: number;
   /** Positions of every actor alive at `timeMs`. */
   at(timeMs: number): ReplayPoint[];
   /** Recorded game-clock state at `timeMs`, when the film contains it. */
@@ -663,6 +665,9 @@ export function createReplay(
       team,
     })),
     bounds,
+    gameClockStartMs: orderedGameClock.find(
+      (sample) => gameClockRate(sample.state) !== 0,
+    )?.timeMs,
     gameClock(timeMs) {
       const index = upperBound(orderedGameClock, timeMs) - 1;
       const sample = orderedGameClock[index];

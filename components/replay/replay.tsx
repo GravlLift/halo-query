@@ -254,7 +254,10 @@ export default function Replay({
           onReplay: (replay, complete) => {
             if (abort.signal.aborted) return;
             if (!receivedReplay) {
-              timeRef.current = replay.firstSpawnMs ?? replay.startMs;
+              timeRef.current =
+                replay.gameClockStartMs ??
+                replay.firstSpawnMs ??
+                replay.startMs;
               setTimeMs(timeRef.current);
             }
             const target = priorityRef.current;

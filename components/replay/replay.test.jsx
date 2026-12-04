@@ -606,7 +606,10 @@ it('terminates the decoder when the replay is unmounted during a download', asyn
   Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
 });
 
-it('starts at the first spawn without resetting later seeks', async () => {
+it.each([
+  ['game clock', 6000, 6000],
+  ['first spawn fallback', undefined, 8000],
+])('starts at the %s without resetting later seeks', async (_, gameClockStartMs, expectedStartMs) => {
   Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', {
     value: true,
     configurable: true,
@@ -614,6 +617,7 @@ it('starts at the first spawn without resetting later seeks', async () => {
   const replay = {
     startMs: 0,
     firstSpawnMs: 8000,
+    gameClockStartMs,
     endMs: 20000,
     players: [],
     map: { objectives: [] },
@@ -631,7 +635,9 @@ it('starts at the first spawn without resetting later seeks', async () => {
   const container = document.createElement('div');
   const root = createRoot(container);
   await act(async () => root.render(<Replay match={{ MatchId: 'match' }} />));
-  expect(container.querySelector('[data-value="8000"]')).not.toBeNull();
+  expect(
+    container.querySelector(`[data-value="${expectedStartMs}"]`),
+  ).not.toBeNull();
   act(() => container.querySelector('[aria-label="Seek 5"]').click());
   expect(container.querySelector('[data-value="5000"]')).not.toBeNull();
   act(() => options.onReplay({ ...replay, endMs: 90000 }, false));

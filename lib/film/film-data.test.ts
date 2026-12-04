@@ -97,6 +97,7 @@ describe('FilmData replay boundary', () => {
       await decodeFilmData(data, match, undefined, undefined, false),
     );
 
+    assert.equal(replay.gameClockStartMs, 1000);
     assert.deepEqual(replay.gameClock(500), {
       timeMs: 0,
       limit: 300,
