@@ -85,6 +85,52 @@ function sampleData(): FilmData {
 }
 
 describe('FilmData replay boundary', () => {
+  it('uses exact-variant flag homes for an uncatalogued asset ID', async () => {
+    const data = sampleData();
+    data.mode = 'capture_the_flag';
+    data.coordinates = {
+      source: 'level_box',
+      scale_x: 1,
+      scale_y: 1,
+      offset_x: 0,
+      offset_y: 0,
+      spawn_fit: null,
+    };
+    const replay = createMatchReplay(
+      await decodeFilmData(
+        data,
+        {
+          ...match,
+          MatchInfo: {
+            MapVariant: { AssetId: 'uncatalogued' },
+            GameVariantCategory: 15,
+          },
+        },
+        undefined,
+        undefined,
+        false,
+        undefined,
+        {
+          level: '054c5f41',
+          objectives: [0, 1].map((team) => ({
+            kind: 'flag_spawn',
+            modes: ['capture_the_flag'],
+            team,
+            object: team,
+            position: { x: -16384, y: team === 0 ? 8192 : 24576 },
+          })),
+        },
+      ),
+    );
+    assert.deepEqual(
+      replay.objectives(0).map((flag) => [flag.team, flag.x, flag.y]),
+      [
+        [0, 0.25, 0.5],
+        [1, 0.75, 0.5],
+      ],
+    );
+  });
+
   it('selects the map background by asset ID for localized map names', async () => {
     const localizedMatch = {
       ...match,

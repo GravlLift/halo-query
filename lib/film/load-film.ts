@@ -7,7 +7,6 @@ import type {
 import {
   GameVariantCategory,
   mapBackgroundFor,
-  mapObjectivesFor,
   normalizedPerMeter,
 } from '@gravllift/halo-infinite-maps';
 import type {
@@ -27,7 +26,13 @@ import {
 import type { ObjectiveCarries, Replay } from './timeline/replay';
 import { buildScoreTimeline } from './timeline/score';
 import { buildFlagObjects, buildSkullObject } from './timeline/flag-objects';
-import { parseFilm, parseFilmWithTeams } from '@gravllift/libfilmshell-wasm';
+import {
+  parseFilm,
+  parseFilmWithTeams,
+  parseMapVariant,
+  type MapVariantData,
+} from '@gravllift/libfilmshell-wasm';
+import { projectMapVariantObjectives } from './map-variant';
 import {
   projectObjectiveFeed,
   projectOddballTimeline,
@@ -64,8 +69,9 @@ export interface FilmManifest {
 
 /** The match stats API response, or anything shaped like it (e.g. a match history entry). */
 export interface FilmMatchStats {
+  mapVariantBytes?: ArrayBuffer;
   MatchInfo: {
-    MapVariant: { AssetId: string };
+    MapVariant: { AssetId: string; VersionId?: string };
     GameVariantCategory: number;
   };
   Players: {
@@ -120,6 +126,7 @@ const xuidOf = (playerId: string) => /\d+/.exec(playerId)?.[0];
 /** Number of `stage()` calls in `buildReplay`. */
 const BUILD_STAGES = 7;
 const SPAWN_WAVE_MS = 2000;
+const parsedMapVariants = new Map<string, Promise<MapVariantData>>();
 
 /** Lets the browser paint before the next synchronous stretch of parsing. */
 const yieldToUi = () => new Promise<void>((resolve) => setTimeout(resolve, 20));
@@ -195,7 +202,42 @@ export async function decodeReplay(
           ),
         0,
       );
-  return decodeFilmData(data, match, onStage, endMs, partial, signal);
+  let mapVariant: MapVariantData | undefined;
+  if (match.mapVariantBytes) {
+    const { AssetId, VersionId } = match.MatchInfo.MapVariant;
+    const key = VersionId ? `${AssetId}/${VersionId}` : undefined;
+    try {
+      let parsed = key ? parsedMapVariants.get(key) : undefined;
+      if (!parsed) {
+        parsed = parseMapVariant(match.mapVariantBytes);
+        if (key) {
+          if (parsedMapVariants.size >= 16) {
+            const oldest = parsedMapVariants.keys().next().value;
+            if (oldest !== undefined) parsedMapVariants.delete(oldest);
+          }
+          parsedMapVariants.set(key, parsed);
+        }
+      }
+      mapVariant = await parsed;
+    } catch (error) {
+      if (key) parsedMapVariants.delete(key);
+      signal?.throwIfAborted();
+      console.warn(
+        'Could not decode map variant; static objectives are unavailable',
+        error,
+      );
+    }
+  }
+  signal?.throwIfAborted();
+  return decodeFilmData(
+    data,
+    match,
+    onStage,
+    endMs,
+    partial,
+    signal,
+    mapVariant,
+  );
 }
 
 export async function decodeFilmData(
@@ -205,6 +247,7 @@ export async function decodeFilmData(
   endMs: number = (data.clock.end * 1000) / 60,
   partial: boolean,
   signal?: AbortSignal,
+  mapVariant?: MapVariantData,
 ) {
   let stageNumber = 0;
   const stage = async (name: string) => {
@@ -216,7 +259,10 @@ export async function decodeFilmData(
   };
   const { MapVariant, GameVariantCategory: category } = match.MatchInfo;
   const mapId = MapVariant.AssetId;
-  const objectives = mapObjectivesFor(mapId, category);
+  const objectives =
+    (mapVariant &&
+      projectMapVariantObjectives(mapVariant, data.coordinates, category)) ??
+    [];
   const players = match.Players.flatMap((p) => {
     const xuid = xuidOf(p.PlayerId);
     return xuid ? [{ xuid, team: p.LastTeamId, gamertag: p.gamertag }] : [];

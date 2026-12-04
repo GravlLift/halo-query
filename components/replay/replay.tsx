@@ -33,6 +33,8 @@ import { TeamPanel } from './team-panel';
 import { LoadState, LoadedBackground } from './types';
 import { createReplayDecoder } from './replay-decoder';
 import { MediaPanel } from './media/media-panel';
+import { AssetKind } from 'halo-infinite-api';
+import { loadMapVariantBytes } from '../../lib/film/map-variant-assets';
 
 const MEDIA_PANEL_ID = 'media';
 const MEDIA_PANEL_DEFAULT_SIZE = 25;
@@ -185,6 +187,36 @@ export default function Replay({
         // Loaded on demand so the parser stays out of the main bundle.
         const { loadFilm, decodeReplay } = await import('../../lib/film');
         if (abort.signal.aborted) return;
+        let mapVariantBytes: ArrayBuffer | undefined;
+        try {
+          setState({
+            status: 'loading',
+            progress: 'Fetching map objectives...',
+          });
+          if (match.MatchInfo?.MapVariant)
+            mapVariantBytes = await loadMapVariantBytes(
+              match.MatchInfo.MapVariant,
+              (assetId, versionId) =>
+                haloInfiniteClient.getSpecificAssetVersion(
+                  AssetKind.Map,
+                  assetId,
+                  versionId,
+                  { signal: abort.signal },
+                ),
+              (prefix, file) =>
+                haloInfiniteClient.getFilmChunk(prefix, file, {
+                  signal: abort.signal,
+                }),
+              abort.signal,
+            );
+        } catch (error) {
+          if (abort.signal.aborted) return;
+          console.warn(
+            'Could not download map variant; static objectives are unavailable',
+            error,
+          );
+        }
+        if (abort.signal.aborted) return;
         if (useWorker) decoder = createReplayDecoder();
         let receivedReplay = false;
         const updateProgress = (progress: string) => {
@@ -197,7 +229,7 @@ export default function Replay({
         };
         await loadFilm({
           film,
-          match,
+          match: { ...match, mapVariantBytes },
           signal: abort.signal,
           decode: decoder?.decode ?? decodeReplay,
           getPriorityTime: () => priorityRef.current,

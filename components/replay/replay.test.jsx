@@ -7,8 +7,10 @@ import { EventFeed } from './event-feed';
 import MiniMap from './mini-map';
 import { TeamPanel } from './team-panel';
 import { MediaPanel } from './media/media-panel';
+import { loadMapVariantBytes } from '../../lib/film/map-variant-assets';
 
 jest.mock('../../lib/film', () => ({ loadFilm: jest.fn(), decodeReplay: jest.fn() }));
+jest.mock('../../lib/film/map-variant-assets', () => ({ loadMapVariantBytes: jest.fn() }));
 jest.mock('./replay-decoder', () => ({
   createReplayDecoder: jest.fn(() => ({
     decode: jest.fn(),
@@ -513,6 +515,33 @@ it('matches seek hover endpoints to the slider thumb travel and pauses playback 
     act(() => container.querySelector('[aria-label="Play"]').click());
     act(() => container.querySelector('[aria-label="Seek 70"]').click());
     expect(container.querySelector('[aria-label="Play"]')).not.toBeNull();
+  } finally {
+    act(() => root.unmount());
+    Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+  }
+});
+
+it('passes exact-version map bytes to the replay decoder', async () => {
+  Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', {
+    value: true,
+    configurable: true,
+  });
+  const bytes = new Uint8Array([1, 2, 3]).buffer;
+  loadMapVariantBytes.mockResolvedValueOnce(bytes);
+  loadFilm.mockImplementation(() => new Promise(() => {}));
+  const match = {
+    MatchId: 'match',
+    MatchInfo: { MapVariant: { AssetId: 'ranked-map', VersionId: 'exact-version' } },
+  };
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<Replay match={match} />));
+    expect(loadMapVariantBytes.mock.calls.at(-1)[0]).toBe(match.MatchInfo.MapVariant);
+    const options = loadFilm.mock.calls.at(-1)[0];
+    expect(options.match.mapVariantBytes).toBe(bytes);
+    expect(options.match.MatchInfo).toBe(match.MatchInfo);
+    expect(loadMapVariantBytes.mock.calls.at(-1)[3]).toBe(options.signal);
   } finally {
     act(() => root.unmount());
     Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
