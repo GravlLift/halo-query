@@ -81,6 +81,13 @@ export interface ReplayBounds {
   maxY: number;
 }
 
+export interface ReplayGameClock {
+  timeMs: number;
+  limit: number;
+  left: number;
+  state: number;
+}
+
 interface LifeSamples {
   actor: number;
   slot: number;
@@ -136,6 +143,17 @@ function holdLast<T>(values: (T | undefined)[]): (T | undefined)[] {
 
 /** Gaps longer than this between samples of one life are not interpolated across. */
 const MAX_INTERPOLATION_GAP_MS = 500;
+const GAME_CLOCK_RATES = [
+  0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 3, 4, 5, 10,
+];
+
+function gameClockRate(state: number) {
+  if (state === 0 || state === 1) return 0;
+  if (state >= 2 && state <= 14) return -(GAME_CLOCK_RATES[state - 2] ?? 1);
+  if (state >= 15 && state <= 27) return GAME_CLOCK_RATES[state - 15] ?? 1;
+  return 1;
+}
+
 export interface Replay {
   startMs: number;
   endMs: number;
@@ -146,6 +164,8 @@ export interface Replay {
   bounds: ReplayBounds;
   /** Positions of every actor alive at `timeMs`. */
   at(timeMs: number): ReplayPoint[];
+  /** Recorded game-clock state at `timeMs`, when the film contains it. */
+  gameClock(timeMs: number): ReplayGameClock | undefined;
   /** Recent positions of an actor, oldest first, for drawing a trail. */
   trail(actor: number, timeMs: number, windowMs: number): ReplayPoint[];
   /**
@@ -466,7 +486,11 @@ export function createReplay(
   },
   hillInput?: HillInput,
   inventoryDeltas: InventoryDelta[] = [],
+  gameClockPoints: ReplayGameClock[] = [],
 ): Replay {
+  const orderedGameClock = [...gameClockPoints].sort(
+    (first, second) => first.timeMs - second.timeMs,
+  );
   const actorsById = new Map(
     positions.actors.map((actor) => [actor.actor, actor]),
   );
@@ -639,6 +663,19 @@ export function createReplay(
       team,
     })),
     bounds,
+    gameClock(timeMs) {
+      const index = upperBound(orderedGameClock, timeMs) - 1;
+      const sample = orderedGameClock[index];
+      if (!sample) return undefined;
+      const secondsSinceChange = (timeMs - sample.timeMs) / 1000;
+      return {
+        ...sample,
+        left: Math.max(
+          0,
+          sample.left + gameClockRate(sample.state) * secondsSinceChange,
+        ),
+      };
+    },
     scores(timeMs) {
       const timeline = scoreTimeline;
       return (timeline?.teams ?? []).map((series) => ({

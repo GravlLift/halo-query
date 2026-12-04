@@ -85,6 +85,35 @@ function sampleData(): FilmData {
 }
 
 describe('FilmData replay boundary', () => {
+  it('exposes recorded game-clock samples at replay times', async () => {
+    const data = sampleData();
+    data.scoreboard.match_clock = [
+      { tick: 0, limit: 300, left: 300, state: 1 },
+      { tick: 60, limit: 300, left: 300, state: 6 },
+      { tick: 120, limit: 300, left: 299, state: 1 },
+      { tick: 180, limit: 300, left: 10, state: 19 },
+    ];
+    const replay = createMatchReplay(
+      await decodeFilmData(data, match, undefined, undefined, false),
+    );
+
+    assert.deepEqual(replay.gameClock(500), {
+      timeMs: 0,
+      limit: 300,
+      left: 300,
+      state: 1,
+    });
+    assert.deepEqual(replay.gameClock(1500), {
+      timeMs: 1000,
+      limit: 300,
+      left: 299.5,
+      state: 6,
+    });
+    assert.equal(replay.gameClock(2500)?.left, 299);
+    assert.equal(replay.gameClock(3500)?.left, 10.5);
+    assert.equal(replay.gameClock(-1), undefined);
+  });
+
   it('uses exact-variant flag homes for an uncatalogued asset ID', async () => {
     const data = sampleData();
     data.mode = 'capture_the_flag';

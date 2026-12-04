@@ -189,8 +189,8 @@ it('shows a dismissible hint for opening the media panel', async () => {
 });
 
 it.each([
-  [false, ['7', '4', '99']],
-  [true, ['2', '1', '99']],
+  [false, ['7', '5:00', '4', '99']],
+  [true, ['2', '5:00', '1', '99']],
 ])(
   'aligns overall scores with team card sides (round wins: %s)',
   async (roundBased, expected) => {
@@ -217,6 +217,7 @@ it.each([
       map: { objectives: [] },
       at: () => [],
       scores: () => scores,
+      gameClock: () => ({ timeMs: 0, limit: 300, left: 300, state: 1 }),
       killFeed: [],
       projectiles: [],
     };
@@ -230,7 +231,9 @@ it.each([
       await act(async () =>
         root.render(<Replay match={{ MatchId: 'match' }} />),
       );
-      const scoreboard = container.firstElementChild.firstElementChild;
+      const scoreboard = container.querySelector(
+        '[data-testid="replay-scoreboard"]',
+      );
       expect(
         Array.from(scoreboard.children, (element) => element.textContent),
       ).toEqual(expected);

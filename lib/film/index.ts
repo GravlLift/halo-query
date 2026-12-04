@@ -20,6 +20,7 @@ export type {
   Replay,
   ReplayBounds,
   ReplayFire,
+  ReplayGameClock,
   ReplayGrave,
   ReplayPoint,
 } from './timeline/replay';

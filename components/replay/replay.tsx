@@ -22,7 +22,14 @@ import {
   Video,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { paintedBounds } from '@gravllift/halo-film-ui/view';
 import { useApiClients } from '../../lib/contexts/api-client-contexts';
 import { useLocalStorage } from '../../lib/hooks/local-storage';
@@ -384,6 +391,11 @@ export default function Replay({
   const scores = [...replay.scores(timeMs)].sort(
     (first, second) => (first.team ?? Infinity) - (second.team ?? Infinity),
   );
+  const gameClock = replay.gameClock?.(timeMs);
+  const clockIndex = Math.min(
+    1,
+    scores.filter((score) => score.team !== undefined).length,
+  );
   const teamIds = [
     ...new Set(
       replay.players.flatMap((p) => (p.team !== undefined ? [p.team] : [])),
@@ -490,6 +502,7 @@ export default function Replay({
                   gap={4}
                 >
                   <Flex
+                    data-testid="replay-scoreboard"
                     align="center"
                     justify="center"
                     gap={4}
@@ -497,19 +510,38 @@ export default function Replay({
                     fontVariantNumeric="tabular-nums"
                   >
                     {scores.map((s, i) => (
-                      <Text
-                        key={s.team ?? `slot${i}`}
-                        fontSize="2xl"
-                        fontWeight="bold"
-                        color={
-                          s.team !== undefined && teamColors.length > 0
-                            ? teamColors[s.team % teamColors.length]
-                            : undefined
-                        }
-                      >
-                        {s.roundsWon ?? s.score}
-                      </Text>
+                      <Fragment key={s.team ?? `slot${i}`}>
+                        {i === clockIndex && gameClock && (
+                          <Text
+                            aria-label="Game clock"
+                            data-testid="game-clock"
+                            fontVariantNumeric="tabular-nums"
+                          >
+                            {formatTime(gameClock?.left * 1000)}
+                          </Text>
+                        )}
+                        <Text
+                          fontSize="2xl"
+                          fontWeight="bold"
+                          color={
+                            s.team !== undefined && teamColors.length > 0
+                              ? teamColors[s.team % teamColors.length]
+                              : undefined
+                          }
+                        >
+                          {s.roundsWon ?? s.score}
+                        </Text>
+                      </Fragment>
                     ))}
+                    {clockIndex === scores.length && gameClock && (
+                      <Text
+                        aria-label="Game clock"
+                        data-testid="game-clock"
+                        fontVariantNumeric="tabular-nums"
+                      >
+                        {formatTime(gameClock?.left * 1000)}
+                      </Text>
+                    )}
                   </Flex>
                   <MiniMap
                     state={state}

@@ -476,6 +476,14 @@ export async function decodeFilmData(
     zoneInput,
     hillInput,
     inventoryDeltas,
+    gameClock: (data.scoreboard.match_clock ?? []).map(
+      ({ tick, limit, left, state }) => ({
+        timeMs: (tick * 1000) / 60,
+        limit,
+        left,
+        state,
+      }),
+    ),
     killFeed: buildKillFeed(
       highlightEvents,
       positions,
@@ -515,6 +523,7 @@ export function createMatchReplay(data: ReplayBuildData): MatchReplay {
     zoneInput,
     hillInput,
     inventoryDeltas,
+    gameClock,
     killFeed,
     objectiveFeed,
     flights,
@@ -536,6 +545,7 @@ export function createMatchReplay(data: ReplayBuildData): MatchReplay {
     zoneInput,
     hillInput,
     inventoryDeltas,
+    gameClock,
   );
   const spawnTimes = positions.actors
     .flatMap((actor) => actor.lives.map((life) => life.startMs))

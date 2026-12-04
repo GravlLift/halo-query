@@ -4,6 +4,7 @@ import type {
   KillFeedPlayer,
   ObjectiveFeedEntry,
 } from '../../lib/film';
+import { teamNames } from '../../lib/team-names';
 import { memo, useEffect, useRef, useState } from 'react';
 
 type EventFeedEntry = KillFeedEntry | ObjectiveFeedEntry;
@@ -100,7 +101,7 @@ const KillFeedRow = memo(
                     }
                   >
                     {entry.team !== undefined && entry.team >= 0
-                      ? `Team ${entry.team}`
+                      ? (teamNames[entry.team] ?? `Team ${entry.team}`)
                       : 'Unknown player'}
                   </Text>
                 )}{' '}

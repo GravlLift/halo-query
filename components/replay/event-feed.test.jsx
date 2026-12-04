@@ -167,7 +167,7 @@ it('renders objective events alongside kills and seeks to them', async () => {
     );
     await feed.render(150);
     expect(feed.container.textContent).toContain('Carrier grabbed the oddball');
-    expect(feed.container.textContent).toContain('Team 1 captured a zone');
+    expect(feed.container.textContent).toContain('Cobra captured a zone');
     expect(feed.container.textContent).toContain('Killer0');
     act(() => feed.container.querySelector('[data-feed-index="1"]').click());
     expect(feed.onSeek).toHaveBeenLastCalledWith(125);
