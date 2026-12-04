@@ -12,9 +12,13 @@ import { parseMediaConfiguration, resolveMediaSources, saveMediaSource } from '.
 import { createMediaBundle, readMediaBundle, streamMediaBundle } from './media-bundle';
 import { toaster } from '../../ui/toaster';
 import cssesc from 'cssesc';
+import { prepareMediaForExport } from './media-trim';
 
 jest.mock('../../ui/toaster', () => ({ toaster: { create: jest.fn() } }));
 jest.mock('./media-item', () => ({ MediaItem: jest.fn(() => null) }));
+jest.mock('./media-trim', () => ({
+  prepareMediaForExport: jest.fn(async (configuration, sources) => ({ configuration, sources, dispose: async () => {} })),
+}));
 jest.mock('./media-bundle', () => ({
   ...jest.requireActual('./media-bundle'),
   createMediaBundle: jest.fn(async (configuration) => new Blob([JSON.stringify(configuration)], { type: 'application/zip' })),
@@ -85,6 +89,7 @@ describe('media audio hover card', () => {
     createMediaBundle.mockClear();
     readMediaBundle.mockReset();
     streamMediaBundle.mockReset();
+    prepareMediaForExport.mockClear();
     originalSaveFilePicker = window.showSaveFilePicker;
     delete window.showSaveFilePicker;
     toaster.create.mockClear();
@@ -244,6 +249,60 @@ describe('media audio hover card', () => {
     expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull();
   });
 
+  it('exports prepared trim metadata and cleans up temporary media, then reuses the cached ZIP', async () => {
+    const trimmed = new File(['clip'], 'test.mp4', { type: 'video/mp4', lastModified: 123 });
+    const dispose = jest.fn(async () => {});
+    prepareMediaForExport.mockImplementationOnce(async (configuration, sources, duration, onProgress) => {
+      expect(duration).toBe(100000);
+      expect(sources[0].file.size).toBe(5);
+      onProgress(0.5, 1);
+      return {
+        configuration: { ...configuration, items: [{ ...configuration.items[0], source: saveMediaSource({ kind: 'file', file: trimmed }), offsetSec: 0 }] },
+        sources: [{ kind: 'file', file: trimmed }], dispose,
+      };
+    });
+    const originalCreate = URL.createObjectURL;
+    const originalRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = jest.fn(() => 'blob:trimmed');
+    URL.revokeObjectURL = jest.fn();
+    const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    try {
+      await act(async () => root.render(<ChakraProvider value={defaultSystem}><MediaPanel
+        clock={{ current: 0 }} timeMs={0} playing={false} speed={1} waiting={false}
+        aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01' } }} matchDurationMs={100000}
+      /></ChakraProvider>));
+      await addMedia(container);
+      await act(async () => MediaItem.mock.calls.at(-1)[0].onOffsetChange(10));
+      await act(async () => container.querySelector('[aria-label="Export media configuration"]').click());
+      expect(createMediaBundle).toHaveBeenCalledWith(expect.objectContaining({ items: [expect.objectContaining({ offsetSec: 0, source: expect.objectContaining({ size: 4 }) })] }), [{ kind: 'file', file: trimmed }], expect.any(Function));
+      expect(dispose).toHaveBeenCalledTimes(1);
+      await act(async () => container.querySelector('[aria-label="Export media configuration"]').click());
+      expect(prepareMediaForExport).toHaveBeenCalledTimes(1);
+      expect(createMediaBundle).toHaveBeenCalledTimes(1);
+      await act(async () => jest.advanceTimersByTimeAsync(1000));
+    } finally {
+      click.mockRestore();
+      URL.createObjectURL = originalCreate;
+      URL.revokeObjectURL = originalRevoke;
+    }
+  });
+
+  it('cleans prepared media if ZIP creation fails', async () => {
+    const dispose = jest.fn(async () => {});
+    prepareMediaForExport.mockImplementationOnce(async (configuration, sources) => ({ configuration, sources, dispose }));
+    createMediaBundle.mockRejectedValueOnce(new Error('ZIP write failed'));
+    await act(async () => root.render(<ChakraProvider value={defaultSystem}><MediaPanel
+      clock={{ current: 0 }} timeMs={0} playing={false} speed={1} waiting={false}
+      aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01' } }} matchDurationMs={100000}
+    /></ChakraProvider>));
+    await addMedia(container);
+    await act(async () => MediaItem.mock.calls.at(-1)[0].onOffsetChange(10));
+    await act(async () => container.querySelector('[aria-label="Export media configuration"]').click());
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(toaster.create).toHaveBeenCalledWith(expect.objectContaining({ type: 'error', description: 'ZIP write failed' }));
+    expect(container.querySelector('[aria-label="Export media configuration"]').disabled).toBe(false);
+  });
+
   it('reuses a generated download after cancellation and invalidates on offset changes', async () => {
     const originalCreate = URL.createObjectURL;
     const originalRevoke = URL.revokeObjectURL;
@@ -396,6 +455,38 @@ describe('media audio hover card', () => {
     expect(container.querySelector('[role="progressbar"]')).toBeNull();
     expect(container.querySelector('[aria-label="Export media configuration"]').disabled).toBe(false);
     expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('uses only the download dialog in the VS Code integrated browser', async () => {
+    const userAgent = Object.getOwnPropertyDescriptor(navigator, 'userAgent');
+    Object.defineProperty(navigator, 'userAgent', { configurable: true, value: 'Mozilla/5.0 Code/1.149.0 Chrome/150.0.0.0 Electron/43.8.13 Safari/537.36' });
+    window.showSaveFilePicker = jest.fn();
+    const originalCreate = URL.createObjectURL;
+    const originalRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = jest.fn(() => 'blob:integrated');
+    URL.revokeObjectURL = jest.fn();
+    const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    try {
+      await act(async () => root.render(<ChakraProvider value={defaultSystem}><MediaPanel
+        clock={{ current: 0 }} timeMs={0} playing={false} speed={1} waiting={false}
+        aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01' } }} matchDurationMs={0}
+      /></ChakraProvider>));
+      await addMedia(container);
+      await act(async () => MediaItem.mock.calls.at(-1)[0].onOffsetChange(0));
+      await act(async () => container.querySelector('[aria-label="Export media configuration"]').click());
+      expect(window.showSaveFilePicker).not.toHaveBeenCalled();
+      expect(createMediaBundle).toHaveBeenCalledTimes(1);
+      expect(streamMediaBundle).not.toHaveBeenCalled();
+      expect(click).toHaveBeenCalledTimes(1);
+      expect(click.mock.instances[0].download).toBe('halo-query-media-match.zip');
+      await act(async () => jest.advanceTimersByTimeAsync(1000));
+    } finally {
+      if (userAgent) Object.defineProperty(navigator, 'userAgent', userAgent);
+      else Reflect.deleteProperty(navigator, 'userAgent');
+      click.mockRestore();
+      URL.createObjectURL = originalCreate;
+      URL.revokeObjectURL = originalRevoke;
+    }
   });
 
   it.each(['success', 'cancel', 'write error'])('handles direct-to-file export: %s', async (outcome) => {

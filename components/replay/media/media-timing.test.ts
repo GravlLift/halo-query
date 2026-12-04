@@ -1,5 +1,6 @@
 import {
   initialOffsetSec,
+  matchMediaRange,
   parseMediaInfoDate,
   planCorrection,
   recordingStartMs,
@@ -58,6 +59,29 @@ describe('initialOffsetSec', () => {
       durationSec: 30,
     });
     expect(targetMediaTime(5_000, offset)).toBe(0);
+  });
+});
+
+describe('matchMediaRange', () => {
+  it('clips media overlapping the match and preserves late-start offsets', () => {
+    expect(matchMediaRange(20, 60000, 200)).toEqual({
+      start: 20,
+      end: 80,
+      offsetSec: 0,
+    });
+    expect(matchMediaRange(-10, 60000, 100)).toEqual({
+      start: 0,
+      end: 50,
+      offsetSec: -10,
+    });
+    expect(matchMediaRange(20, 60000, 35)).toEqual({
+      start: 20,
+      end: 35,
+      offsetSec: 0,
+    });
+    expect(matchMediaRange(-80, 60000, 100)).toBeUndefined();
+    expect(matchMediaRange(100, 60000, 80)).toBeUndefined();
+    expect(matchMediaRange(0, 0, 100)).toBeUndefined();
   });
 });
 

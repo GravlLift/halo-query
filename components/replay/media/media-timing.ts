@@ -45,6 +45,24 @@ export function targetMediaTime(replayMs: number, offsetSec: number) {
   return replayMs / 1000 + offsetSec;
 }
 
+export function matchMediaRange(
+  offsetSec: number,
+  matchDurationMs: number,
+  mediaDurationSec: number,
+) {
+  if (
+    !Number.isFinite(offsetSec) ||
+    !Number.isFinite(matchDurationMs) ||
+    !Number.isFinite(mediaDurationSec) ||
+    matchDurationMs <= 0 ||
+    mediaDurationSec <= 0
+  )
+    return undefined;
+  const start = Math.max(0, offsetSec);
+  const end = Math.min(mediaDurationSec, offsetSec + matchDurationMs / 1000);
+  return end > start ? { start, end, offsetSec: offsetSec - start } : undefined;
+}
+
 /** Drift that starts a rate correction while playing. */
 const RATE_START_SEC = 0.1;
 /** Drift at which an in-progress rate correction ends. */

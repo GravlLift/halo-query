@@ -95,21 +95,30 @@ npm run start
 ## Replay Media Configurations
 
 The replay media panel's download button exports a self-contained ZIP bundle with
-the full local video/audio recordings and a JSON manifest containing the match ID,
-media order, Twitch VOD URLs, offsets in seconds, enabled audio sources, and master
-volume. Recording bytes, filenames, MIME types, and timestamps are preserved.
-Export is available once all media offsets initialize. While exporting, a progress
-bar shows copied bytes and percentage, followed by finalization; export failures
-appear as dismissible error toasts. Recordings are stored
-without compression or transcoding, so bundle size is roughly their combined size.
-Large bundles may take time and are subject to browser storage/memory limits.
+local video/audio recordings and a JSON manifest containing the match ID, media
+order, Twitch VOD URLs, offsets, enabled audio sources, and master volume.
+Before archiving, overlapping recordings are trimmed to the match using a lossless
+remux when possible. Keyframe and audio packet boundaries can retain extra media;
+exported offsets are adjusted to preserve sync, including negative offsets for
+recordings that start late. If lossless trimming cannot preserve every track, the
+browser attempts re-encoding and reports it; if trimming fails or temporary browser
+storage is unavailable, the original recording is included and a warning is shown.
+Original media files are never modified. Twitch VODs remain online references.
+
+Export is available once all media offsets initialize. The progress bar shows the
+trimming stage, ZIP creation and finalization; export failures appear as dismissible
+error toasts. Trimming uses temporary origin-private browser storage and may require
+substantial free space. ZIP entries are stored without compression. Large exports
+may take time and are subject to browser storage/memory limits.
 
 On browsers with `showSaveFilePicker` (such as Chrome and Edge), Export opens a
 save dialog and streams ZIP bytes directly to the chosen file as they are generated.
 The file is committed only after the archive finishes; failed writes are aborted
 and reported by toast. Cancelling the save dialog does not start an export.
-Firefox and other unsupported browsers retain the Blob-based download: archive
-generation completes first, followed by the browser's download to disk.
+Firefox, the VS Code integrated browser, and other unsupported browsers use the
+Blob-based download: archive generation completes first, followed by the browser's
+download to disk. The integrated browser skips the native save picker because its
+file handles cannot be opened for writing, avoiding a second save dialog.
 Browsers that expose the save picker but deny destination access also fall back
 to this download path. Errors after streaming starts do not trigger another export.
 Completed exports are cached while the match panel remains open, so a cancelled

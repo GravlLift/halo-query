@@ -31,6 +31,7 @@ import {
   type MediaExportProgress,
 } from './media-bundle';
 import { toaster } from '../../ui/toaster';
+import { prepareMediaForExport } from './media-trim';
 
 interface Item {
   id: number;
@@ -70,6 +71,7 @@ export function MediaPanel({
   const [exporting, setExporting] = useState(false);
   const exportKey = JSON.stringify({
     matchId: match.MatchId,
+    matchDurationMs: itemProps.matchDurationMs,
     volume,
     items: items.map((item) => ({
       id: item.id,
@@ -99,6 +101,10 @@ export function MediaPanel({
     totalBytes: 0,
     finalizing: false,
   });
+  const [trimProgress, setTrimProgress] = useState<{
+    completed: number;
+    total: number;
+  }>();
 
   const createItem = (source: MediaSource, offsetSec?: number): Item => {
     const id = nextId.current++;
@@ -125,6 +131,7 @@ export function MediaPanel({
     let lastProgressAt = 0;
     let url: string | undefined;
     let destination: WritableStream<Uint8Array> | undefined;
+    let disposePrepared: (() => Promise<void>) | undefined;
     let selectingDestination = false;
     const revision = exportRevision.current.version;
     try {
@@ -168,6 +175,10 @@ export function MediaPanel({
       let savedHandle: { getFile(): Promise<File> } | undefined;
       if (
         !exportCache.current &&
+        !(
+          /\bCode\/[^ ]+/.test(navigator.userAgent) &&
+          /\bElectron\/[^ ]+/.test(navigator.userAgent)
+        ) &&
         typeof browser.showSaveFilePicker === 'function'
       ) {
         try {
@@ -195,10 +206,45 @@ export function MediaPanel({
           selectingDestination = false;
         }
       }
+      let preparedConfiguration = configuration;
+      let preparedSources = items.map((item) => item.source);
+      if (!exportCache.current && itemProps.matchDurationMs > 0) {
+        const warnings: string[] = [];
+        let lastTrimProgressAt = 0;
+        const prepared = await prepareMediaForExport(
+          configuration,
+          preparedSources,
+          itemProps.matchDurationMs,
+          (completed, total) => {
+            const now = performance.now();
+            if (
+              completed === 0 ||
+              completed >= total ||
+              now - lastTrimProgressAt >= 100
+            ) {
+              lastTrimProgressAt = now;
+              setTrimProgress({ completed, total });
+            }
+          },
+          (warning) => warnings.push(warning),
+        );
+        preparedConfiguration = prepared.configuration;
+        preparedSources = prepared.sources;
+        disposePrepared = prepared.dispose;
+        setTrimProgress(undefined);
+        if (warnings.length > 0)
+          toaster.create({
+            type: 'warning',
+            title: 'Media export notes',
+            description: warnings.join(' '),
+            duration: 15000,
+            meta: { closable: true },
+          });
+      }
       if (destination) {
         await streamMediaBundle(
-          configuration,
-          items.map((item) => item.source),
+          preparedConfiguration,
+          preparedSources,
           destination,
           onProgress,
         );
@@ -230,8 +276,8 @@ export function MediaPanel({
           : undefined;
       if (!blob) {
         blob = await createMediaBundle(
-          configuration,
-          items.map((item) => item.source),
+          preparedConfiguration,
+          preparedSources,
           onProgress,
         );
         if (mounted.current && exportRevision.current.version === revision)
@@ -260,6 +306,8 @@ export function MediaPanel({
         meta: { closable: true },
       });
     } finally {
+      await disposePrepared?.();
+      setTrimProgress(undefined);
       setExporting(false);
       if (url) {
         const downloadUrl = url;
@@ -357,11 +405,13 @@ export function MediaPanel({
               <Progress.Root
                 aria-label="Media export progress"
                 value={
-                  exportProgress.totalBytes > 0
-                    ? (exportProgress.completedBytes /
-                        exportProgress.totalBytes) *
-                      100
-                    : 0
+                  trimProgress
+                    ? (trimProgress.completed / trimProgress.total) * 100
+                    : exportProgress.totalBytes > 0
+                      ? (exportProgress.completedBytes /
+                          exportProgress.totalBytes) *
+                        100
+                      : 0
                 }
                 size="sm"
                 w="180px"
@@ -370,17 +420,23 @@ export function MediaPanel({
               >
                 <HStack justify="space-between" fontSize="xs">
                   <Progress.Label>
-                    {exportProgress.finalizing ? 'Finalizing' : 'Exporting'}
+                    {trimProgress
+                      ? 'Trimming'
+                      : exportProgress.finalizing
+                        ? 'Finalizing'
+                        : 'Exporting'}
                   </Progress.Label>
                   <Progress.ValueText />
                 </HStack>
                 <Progress.Track>
                   <Progress.Range />
                 </Progress.Track>
-                <Text fontSize="xs" color="fg.muted">
-                  {(exportProgress.completedBytes / 1024 ** 2).toFixed(1)} /{' '}
-                  {(exportProgress.totalBytes / 1024 ** 2).toFixed(1)} MB
-                </Text>
+                {!trimProgress && (
+                  <Text fontSize="xs" color="fg.muted">
+                    {(exportProgress.completedBytes / 1024 ** 2).toFixed(1)} /{' '}
+                    {(exportProgress.totalBytes / 1024 ** 2).toFixed(1)} MB
+                  </Text>
+                )}
               </Progress.Root>
             ) : (
               <IconButton
