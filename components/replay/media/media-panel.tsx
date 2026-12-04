@@ -25,7 +25,11 @@ import {
   type MediaConfiguration,
   saveMediaSource,
 } from './media-configuration';
-import { createMediaBundle, type MediaExportProgress } from './media-bundle';
+import {
+  createMediaBundle,
+  streamMediaBundle,
+  type MediaExportProgress,
+} from './media-bundle';
 import { toaster } from '../../ui/toaster';
 
 interface Item {
@@ -64,6 +68,32 @@ export function MediaPanel({
   const unmutedVolume = useRef(1);
   const [adding, setAdding] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const exportKey = JSON.stringify({
+    matchId: match.MatchId,
+    volume,
+    items: items.map((item) => ({
+      id: item.id,
+      offsetSec: item.offsetSec,
+      audible: audibleIds.includes(item.id),
+    })),
+  });
+  const exportCache = useRef<{ key: string; blob: Blob }>();
+  const exportRevision = useRef({ key: exportKey, version: 0 });
+  if (exportRevision.current.key !== exportKey) {
+    exportRevision.current = {
+      key: exportKey,
+      version: exportRevision.current.version + 1,
+    };
+    exportCache.current = undefined;
+  }
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      exportCache.current = undefined;
+    };
+  }, []);
   const [exportProgress, setExportProgress] = useState<MediaExportProgress>({
     completedBytes: 0,
     totalBytes: 0,
@@ -94,6 +124,9 @@ export function MediaPanel({
     setExportProgress({ completedBytes: 0, totalBytes: 0, finalizing: false });
     let lastProgressAt = 0;
     let url: string | undefined;
+    let destination: WritableStream<Uint8Array> | undefined;
+    let selectingDestination = false;
+    const revision = exportRevision.current.version;
     try {
       const configuration: MediaConfiguration = {
         version: 1,
@@ -111,30 +144,114 @@ export function MediaPanel({
           };
         }),
       };
-      url = URL.createObjectURL(
-        await createMediaBundle(
+      const onProgress = (progress: MediaExportProgress) => {
+        const now = performance.now();
+        if (
+          progress.completedBytes === 0 ||
+          progress.finalizing ||
+          now - lastProgressAt >= 100
+        ) {
+          lastProgressAt = now;
+          setExportProgress(progress);
+        }
+      };
+      const filename = `halo-query-media-${match.MatchId}.zip`;
+      const browser: Window & {
+        showSaveFilePicker?: (options: {
+          suggestedName: string;
+          types: { description: string; accept: Record<string, string[]> }[];
+        }) => Promise<{
+          createWritable(): Promise<WritableStream<Uint8Array>>;
+          getFile(): Promise<File>;
+        }>;
+      } = window;
+      let savedHandle: { getFile(): Promise<File> } | undefined;
+      if (
+        !exportCache.current &&
+        typeof browser.showSaveFilePicker === 'function'
+      ) {
+        try {
+          selectingDestination = true;
+          const handle = await browser.showSaveFilePicker({
+            suggestedName: filename,
+            types: [
+              {
+                description: 'Halo Query media bundle',
+                accept: { 'application/zip': ['.zip'] },
+              },
+            ],
+          });
+          selectingDestination = false;
+          destination = await handle.createWritable();
+          savedHandle = handle;
+        } catch (error: unknown) {
+          if (
+            !(error instanceof Error) ||
+            !['NotAllowedError', 'SecurityError', 'NotSupportedError'].includes(
+              error.name,
+            )
+          )
+            throw error;
+          selectingDestination = false;
+        }
+      }
+      if (destination) {
+        await streamMediaBundle(
           configuration,
           items.map((item) => item.source),
-          (progress) => {
-            const now = performance.now();
-            if (
-              progress.completedBytes === 0 ||
-              progress.finalizing ||
-              now - lastProgressAt >= 100
-            ) {
-              lastProgressAt = now;
-              setExportProgress(progress);
-            }
-          },
-        ),
-      );
+          destination,
+          onProgress,
+        );
+        await destination.close();
+        if (
+          savedHandle &&
+          mounted.current &&
+          exportRevision.current.version === revision
+        ) {
+          try {
+            const blob = await savedHandle.getFile();
+            if (mounted.current && exportRevision.current.version === revision)
+              exportCache.current = { key: exportKey, blob };
+          } catch {
+            toaster.create({
+              type: 'warning',
+              title: 'Export saved, but could not be cached',
+              description: 'Exporting again will regenerate the bundle.',
+              duration: 10000,
+              meta: { closable: true },
+            });
+          }
+        }
+        return;
+      }
+      let blob =
+        exportCache.current?.key === exportKey
+          ? exportCache.current.blob
+          : undefined;
+      if (!blob) {
+        blob = await createMediaBundle(
+          configuration,
+          items.map((item) => item.source),
+          onProgress,
+        );
+        if (mounted.current && exportRevision.current.version === revision)
+          exportCache.current = { key: exportKey, blob };
+      }
+      url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `halo-query-media-${match.MatchId}.zip`;
+      link.download = filename;
       document.body.appendChild(link);
       link.click();
       link.remove();
     } catch (error: unknown) {
+      if (destination) await destination.abort(error).catch(() => undefined);
+      if (
+        selectingDestination &&
+        error instanceof Error &&
+        error.name === 'AbortError'
+      )
+        return;
       toaster.create({
         type: 'error',
         title: 'Media export failed',

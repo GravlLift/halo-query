@@ -4,6 +4,7 @@ import {
 } from './media-configuration';
 import type { MediaSource } from './media-source-picker';
 import { parseTwitchVideoUrl } from './twitch';
+import type { ZipWriter } from '@zip.js/zip.js';
 
 const MANIFEST = 'configuration.json';
 const MAX_MANIFEST_BYTES = 1024 * 1024;
@@ -30,6 +31,45 @@ export async function createMediaBundle(
   sources: MediaSource[],
   onProgress?: (progress: MediaExportProgress) => void,
 ): Promise<Blob> {
+  const { ZipWriter, BlobWriter } = await import('@zip.js/zip.js');
+  return writeMediaBundle(
+    configuration,
+    sources,
+    new ZipWriter(new BlobWriter('application/zip'), {
+      level: 0,
+      zip64: true,
+      useWebWorkers: false,
+    }),
+    onProgress,
+  );
+}
+
+export async function streamMediaBundle(
+  configuration: MediaConfiguration,
+  sources: MediaSource[],
+  destination: WritableStream<Uint8Array>,
+  onProgress?: (progress: MediaExportProgress) => void,
+): Promise<void> {
+  const { ZipWriter } = await import('@zip.js/zip.js');
+  await writeMediaBundle(
+    configuration,
+    sources,
+    new ZipWriter(destination, {
+      level: 0,
+      zip64: true,
+      useWebWorkers: false,
+      preventClose: true,
+    }),
+    onProgress,
+  );
+}
+
+async function writeMediaBundle<Result>(
+  configuration: MediaConfiguration,
+  sources: MediaSource[],
+  writer: ZipWriter<Result>,
+  onProgress?: (progress: MediaExportProgress) => void,
+): Promise<Result> {
   if (sources.length !== configuration.items.length)
     throw new Error('Media configuration does not match the current sources.');
   const manifest = new Blob([JSON.stringify(configuration)]);
@@ -42,12 +82,7 @@ export async function createMediaBundle(
     );
   let completedBytes = 0;
   onProgress?.({ completedBytes, totalBytes, finalizing: false });
-  const { ZipWriter, BlobReader, BlobWriter } = await import('@zip.js/zip.js');
-  const writer = new ZipWriter(new BlobWriter('application/zip'), {
-    level: 0,
-    zip64: true,
-    useWebWorkers: false,
-  });
+  const { BlobReader } = await import('@zip.js/zip.js');
   try {
     await writer.add(MANIFEST, new BlobReader(manifest), {
       onprogress: (loaded) =>

@@ -1,5 +1,9 @@
 /** @jest-environment node */
-import { createMediaBundle, readMediaBundle } from './media-bundle';
+import {
+  createMediaBundle,
+  readMediaBundle,
+  streamMediaBundle,
+} from './media-bundle';
 import {
   type MediaConfiguration,
   saveMediaSource,
@@ -120,6 +124,56 @@ describe('self-contained media bundles', () => {
     await expect(readMediaBundle(bundle, 'another-match')).rejects.toThrow(
       'different match',
     );
+  });
+
+  it('streams ZIP bytes before completion and leaves committing the destination to the caller', async () => {
+    const chunks: Uint8Array<ArrayBuffer>[] = [];
+    const close = jest.fn();
+    const destination = new WritableStream<Uint8Array>({
+      write(chunk) {
+        chunks.push(new Uint8Array(chunk));
+      },
+      close,
+    });
+    let receivedBeforeFinalizing = false;
+    await streamMediaBundle(
+      configuration,
+      [{ kind: 'file', file: recording }],
+      destination,
+      (progress) => {
+        if (progress.finalizing) receivedBeforeFinalizing = chunks.length > 0;
+      },
+    );
+    expect(receivedBeforeFinalizing).toBe(true);
+    expect(close).not.toHaveBeenCalled();
+    await destination.close();
+    expect(close).toHaveBeenCalledTimes(1);
+    const restored = await readMediaBundle(new Blob(chunks), 'match');
+    expect(restored.configuration).toEqual(configuration);
+    const source = restored.sources[0];
+    if (source.kind !== 'file') throw new Error('Missing recording.');
+    expect(await source.file.text()).toBe(await recording.text());
+  });
+
+  it('releases the destination after generation fails so the caller can abort without committing', async () => {
+    const close = jest.fn();
+    const abort = jest.fn();
+    const destination = new WritableStream<Uint8Array>({
+      write() {},
+      close,
+      abort,
+    });
+    await expect(
+      streamMediaBundle(
+        configuration,
+        [{ kind: 'twitch', video: { id: '123' } }],
+        destination,
+      ),
+    ).rejects.toThrow('current sources');
+    expect(destination.locked).toBe(false);
+    await destination.abort();
+    expect(abort).toHaveBeenCalledTimes(1);
+    expect(close).not.toHaveBeenCalled();
   });
 
   it('aborts while resolving recording slices without returning partial media', async () => {

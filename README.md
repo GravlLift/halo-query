@@ -104,6 +104,19 @@ appear as dismissible error toasts. Recordings are stored
 without compression or transcoding, so bundle size is roughly their combined size.
 Large bundles may take time and are subject to browser storage/memory limits.
 
+On browsers with `showSaveFilePicker` (such as Chrome and Edge), Export opens a
+save dialog and streams ZIP bytes directly to the chosen file as they are generated.
+The file is committed only after the archive finishes; failed writes are aborted
+and reported by toast. Cancelling the save dialog does not start an export.
+Firefox and other unsupported browsers retain the Blob-based download: archive
+generation completes first, followed by the browser's download to disk.
+Browsers that expose the save picker but deny destination access also fall back
+to this download path. Errors after streaming starts do not trigger another export.
+Completed exports are cached while the match panel remains open, so a cancelled
+download can be retried without rebuilding the archive. Changing media, order,
+offsets, enabled audio, or volume discards the cache. Streamed exports reuse the
+saved file, which must remain accessible and unchanged for a retry.
+
 Open Add Media on the same match and drop or select the ZIP using the same upload
 control as video and audio. Once every source is ready, the configuration is applied
 automatically and the modal closes, even in a new session with no recordings

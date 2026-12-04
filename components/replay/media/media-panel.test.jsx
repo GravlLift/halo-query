@@ -9,7 +9,7 @@ import * as mediaItemFrame from './media-item-frame';
 import { setTimingsrc } from 'timingsrc';
 import { useMediaOffset } from './use-media-offset';
 import { parseMediaConfiguration, resolveMediaSources, saveMediaSource } from './media-configuration';
-import { createMediaBundle, readMediaBundle } from './media-bundle';
+import { createMediaBundle, readMediaBundle, streamMediaBundle } from './media-bundle';
 import { toaster } from '../../ui/toaster';
 import cssesc from 'cssesc';
 
@@ -19,6 +19,7 @@ jest.mock('./media-bundle', () => ({
   ...jest.requireActual('./media-bundle'),
   createMediaBundle: jest.fn(async (configuration) => new Blob([JSON.stringify(configuration)], { type: 'application/zip' })),
   readMediaBundle: jest.fn(),
+  streamMediaBundle: jest.fn(),
 }));
 async function addMedia(container, count = 1, realTimers = false) {
   for (let index = 0; index < count; index++) {
@@ -76,12 +77,16 @@ describe('media audio hover card', () => {
   let root;
   let originalScrollTo;
   let originalCSS;
+  let originalSaveFilePicker;
 
   beforeEach(() => {
     jest.useFakeTimers();
     MediaItem.mockClear();
     createMediaBundle.mockClear();
     readMediaBundle.mockReset();
+    streamMediaBundle.mockReset();
+    originalSaveFilePicker = window.showSaveFilePicker;
+    delete window.showSaveFilePicker;
     toaster.create.mockClear();
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     originalCSS = globalThis.CSS;
@@ -104,6 +109,8 @@ describe('media audio hover card', () => {
     jest.useRealTimers();
     HTMLElement.prototype.scrollTo = originalScrollTo;
     globalThis.CSS = originalCSS;
+    if (originalSaveFilePicker === undefined) delete window.showSaveFilePicker;
+    else window.showSaveFilePicker = originalSaveFilePicker;
     delete globalThis.ResizeObserver;
   });
 
@@ -237,6 +244,129 @@ describe('media audio hover card', () => {
     expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull();
   });
 
+  it('reuses a generated download after cancellation and invalidates on offset changes', async () => {
+    const originalCreate = URL.createObjectURL;
+    const originalRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = jest.fn(() => 'blob:cached');
+    URL.revokeObjectURL = jest.fn();
+    const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    try {
+      await act(async () => root.render(<ChakraProvider value={defaultSystem}><MediaPanel
+        clock={{ current: 0 }} timeMs={0} playing={false} speed={1} waiting={false}
+        aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01' } }} matchDurationMs={0}
+      /></ChakraProvider>));
+      await addMedia(container);
+      await act(async () => MediaItem.mock.calls.at(-1)[0].onOffsetChange(2));
+      await act(async () => container.querySelector('[aria-label="Export media configuration"]').click());
+      await act(async () => container.querySelector('[aria-label="Export media configuration"]').click());
+      expect(createMediaBundle).toHaveBeenCalledTimes(1);
+      expect(click).toHaveBeenCalledTimes(2);
+      expect(URL.createObjectURL.mock.calls[0][0]).toBe(URL.createObjectURL.mock.calls[1][0]);
+      await act(async () => MediaItem.mock.calls.at(-1)[0].onOffsetChange(3));
+      await act(async () => container.querySelector('[aria-label="Export media configuration"]').click());
+      expect(createMediaBundle).toHaveBeenCalledTimes(2);
+      await act(async () => jest.advanceTimersByTimeAsync(1000));
+    } finally {
+      click.mockRestore();
+      URL.createObjectURL = originalCreate;
+      URL.revokeObjectURL = originalRevoke;
+    }
+  });
+
+  it('invalidates cached exports on media, order, volume, match, and panel changes', async () => {
+    const originalCreate = URL.createObjectURL;
+    const originalRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = jest.fn(() => 'blob:cached');
+    URL.revokeObjectURL = jest.fn();
+    const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const props = {
+      clock: { current: 0 }, timeMs: 0, playing: false, speed: 1, waiting: false,
+      aligning: false, onAligningChange: () => {},
+      match: { MatchId: 'match', MatchInfo: { StartTime: '2024-01-01' } }, matchDurationMs: 0,
+    };
+    const render = (next) => root.render(<ChakraProvider value={defaultSystem}><MediaPanel {...next} /></ChakraProvider>);
+    const exportMedia = async () => act(async () => container.querySelector('[aria-label="Export media configuration"]').click());
+    try {
+      await act(async () => render(props));
+      await addMedia(container);
+      await act(async () => MediaItem.mock.calls.at(-1)[0].onOffsetChange(0));
+      await exportMedia();
+      await addMedia(container);
+      await act(async () => MediaItem.mock.calls.at(-1)[0].onOffsetChange(1));
+      await exportMedia();
+      expect(createMediaBundle).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        container.querySelector('[aria-label="Mute media"]').dispatchEvent(new MouseEvent('pointerover', { bubbles: true }));
+        await jest.advanceTimersByTimeAsync(100);
+      });
+      await act(async () => {
+        document.querySelector('[aria-label="Audio source"]').click();
+        await jest.advanceTimersByTimeAsync(50);
+      });
+      await act(async () => {
+        document.querySelector('[role="option"][data-value="1"]').click();
+        await jest.advanceTimersByTimeAsync(50);
+      });
+      await exportMedia();
+      expect(createMediaBundle).toHaveBeenCalledTimes(3);
+      let items = MediaItem.mock.calls.slice(-2).map(([item]) => item);
+      await act(async () => items[0].dragHandleProps.onKeyDown({ key: 'ArrowDown', preventDefault() {} }));
+      await exportMedia();
+      expect(createMediaBundle).toHaveBeenCalledTimes(4);
+      await act(async () => container.querySelector('[aria-label="Mute media"]').click());
+      await exportMedia();
+      expect(createMediaBundle).toHaveBeenCalledTimes(5);
+      items = MediaItem.mock.calls.slice(-2).map(([item]) => item);
+      await act(async () => items[0].onRemove());
+      await exportMedia();
+      expect(createMediaBundle).toHaveBeenCalledTimes(6);
+      await act(async () => render({ ...props, match: { ...props.match, MatchId: 'next-match' } }));
+      await exportMedia();
+      expect(createMediaBundle).toHaveBeenCalledTimes(7);
+      await act(async () => root.unmount());
+      root = createRoot(container);
+      await act(async () => render(props));
+      await addMedia(container);
+      await act(async () => MediaItem.mock.calls.at(-1)[0].onOffsetChange(0));
+      await exportMedia();
+      expect(createMediaBundle).toHaveBeenCalledTimes(8);
+      await act(async () => jest.advanceTimersByTimeAsync(1000));
+    } finally {
+      click.mockRestore();
+      URL.createObjectURL = originalCreate;
+      URL.revokeObjectURL = originalRevoke;
+    }
+  });
+
+  it('does not cache an export when offsets change during generation', async () => {
+    let finish;
+    createMediaBundle.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const originalCreate = URL.createObjectURL;
+    const originalRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = jest.fn(() => 'blob:cached');
+    URL.revokeObjectURL = jest.fn();
+    const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    try {
+      await act(async () => root.render(<ChakraProvider value={defaultSystem}><MediaPanel
+        clock={{ current: 0 }} timeMs={0} playing={false} speed={1} waiting={false}
+        aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01' } }} matchDurationMs={0}
+      /></ChakraProvider>));
+      await addMedia(container);
+      await act(async () => MediaItem.mock.calls.at(-1)[0].onOffsetChange(2));
+      await act(async () => container.querySelector('[aria-label="Export media configuration"]').click());
+      await act(async () => MediaItem.mock.calls.at(-1)[0].onOffsetChange(3));
+      await act(async () => MediaItem.mock.calls.at(-1)[0].onOffsetChange(2));
+      await act(async () => finish(new Blob(['old'])));
+      await act(async () => container.querySelector('[aria-label="Export media configuration"]').click());
+      expect(createMediaBundle).toHaveBeenCalledTimes(2);
+      await act(async () => jest.advanceTimersByTimeAsync(1000));
+    } finally {
+      click.mockRestore();
+      URL.createObjectURL = originalCreate;
+      URL.revokeObjectURL = originalRevoke;
+    }
+  });
+
   it('replaces the export button with progress and shows failures in a toast', async () => {
     let reportProgress;
     let fail;
@@ -266,6 +396,118 @@ describe('media audio hover card', () => {
     expect(container.querySelector('[role="progressbar"]')).toBeNull();
     expect(container.querySelector('[aria-label="Export media configuration"]').disabled).toBe(false);
     expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it.each(['success', 'cancel', 'write error'])('handles direct-to-file export: %s', async (outcome) => {
+    const destination = { close: jest.fn(async () => {}), abort: jest.fn(async () => {}) };
+    const picker = jest.fn(async () => ({ createWritable: async () => destination, getFile: async () => new File(['saved'], 'saved.zip') }));
+    window.showSaveFilePicker = picker;
+    if (outcome === 'cancel') picker.mockRejectedValueOnce(new DOMException('User cancelled', 'AbortError'));
+    streamMediaBundle.mockImplementationOnce(async (_, __, ___, onProgress) => {
+      onProgress({ completedBytes: 5, totalBytes: 5, finalizing: true });
+      if (outcome === 'write error') throw new Error('Disk full');
+    });
+    await act(async () => root.render(<ChakraProvider value={defaultSystem}><MediaPanel
+      clock={{ current: 0 }} timeMs={0} playing={false} speed={1} waiting={false}
+      aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01' } }} matchDurationMs={0}
+    /></ChakraProvider>));
+    await addMedia(container);
+    const source = MediaItem.mock.calls.at(-1)[0].source;
+    await act(async () => MediaItem.mock.calls.at(-1)[0].onOffsetChange(0));
+    await act(async () => container.querySelector('[aria-label="Export media configuration"]').click());
+    expect(picker).toHaveBeenCalledWith(expect.objectContaining({ suggestedName: 'halo-query-media-match.zip' }));
+    expect(createMediaBundle).not.toHaveBeenCalled();
+    if (outcome === 'cancel') {
+      expect(streamMediaBundle).not.toHaveBeenCalled();
+      expect(toaster.create).not.toHaveBeenCalled();
+    } else {
+      expect(streamMediaBundle).toHaveBeenCalledWith(expect.objectContaining({ matchId: 'match' }), [source], destination, expect.any(Function));
+      if (outcome === 'success') {
+        expect(destination.close).toHaveBeenCalledTimes(1);
+        expect(destination.abort).not.toHaveBeenCalled();
+        expect(toaster.create).not.toHaveBeenCalled();
+      } else {
+        expect(destination.abort).toHaveBeenCalledTimes(1);
+        expect(destination.close).not.toHaveBeenCalled();
+        expect(toaster.create).toHaveBeenCalledWith(expect.objectContaining({ type: 'error', description: 'Disk full' }));
+      }
+    }
+    expect(container.querySelector('[aria-label="Export media configuration"]').disabled).toBe(false);
+  });
+
+  it('reuses the completed streamed file without generating another archive', async () => {
+    const saved = new File(['saved archive'], 'saved.zip', { type: 'application/zip' });
+    const destination = { close: jest.fn(async () => {}), abort: jest.fn(async () => {}) };
+    const getFile = jest.fn(async () => saved);
+    window.showSaveFilePicker = jest.fn(async () => ({ createWritable: async () => destination, getFile }));
+    streamMediaBundle.mockResolvedValueOnce(undefined);
+    const originalCreate = URL.createObjectURL;
+    const originalRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = jest.fn(() => 'blob:saved');
+    URL.revokeObjectURL = jest.fn();
+    const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    try {
+      await act(async () => root.render(<ChakraProvider value={defaultSystem}><MediaPanel
+        clock={{ current: 0 }} timeMs={0} playing={false} speed={1} waiting={false}
+        aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01' } }} matchDurationMs={0}
+      /></ChakraProvider>));
+      await addMedia(container);
+      await act(async () => MediaItem.mock.calls.at(-1)[0].onOffsetChange(0));
+      await act(async () => container.querySelector('[aria-label="Export media configuration"]').click());
+      expect(getFile).toHaveBeenCalledTimes(1);
+      await act(async () => container.querySelector('[aria-label="Export media configuration"]').click());
+      expect(streamMediaBundle).toHaveBeenCalledTimes(1);
+      expect(createMediaBundle).not.toHaveBeenCalled();
+      expect(window.showSaveFilePicker).toHaveBeenCalledTimes(1);
+      expect(URL.createObjectURL).toHaveBeenCalledWith(saved);
+      expect(click).toHaveBeenCalledTimes(1);
+      await act(async () => jest.advanceTimersByTimeAsync(1000));
+    } finally {
+      click.mockRestore();
+      URL.createObjectURL = originalCreate;
+      URL.revokeObjectURL = originalRevoke;
+    }
+  });
+
+  it.each([
+    ['picker', 'NotAllowedError'],
+    ['picker', 'SecurityError'],
+    ['writable', 'NotAllowedError'],
+    ['writable', 'SecurityError'],
+    ['writable', 'NotSupportedError'],
+  ])('falls back to download when %s throws %s', async (stage, name) => {
+    const denied = new DOMException('Operation denied by browser policy', name);
+    const createWritable = jest.fn(async () => { throw denied; });
+    window.showSaveFilePicker = jest.fn(async () => {
+      if (stage === 'picker') throw denied;
+      return { createWritable };
+    });
+    const originalCreate = URL.createObjectURL;
+    const originalRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = jest.fn(() => 'blob:fallback');
+    URL.revokeObjectURL = jest.fn();
+    const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    try {
+      await act(async () => root.render(<ChakraProvider value={defaultSystem}><MediaPanel
+        clock={{ current: 0 }} timeMs={0} playing={false} speed={1} waiting={false}
+        aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01' } }} matchDurationMs={0}
+      /></ChakraProvider>));
+      await addMedia(container);
+      await act(async () => MediaItem.mock.calls.at(-1)[0].onOffsetChange(0));
+      await act(async () => container.querySelector('[aria-label="Export media configuration"]').click());
+      expect(createMediaBundle).toHaveBeenCalledTimes(1);
+      expect(streamMediaBundle).not.toHaveBeenCalled();
+      expect(click).toHaveBeenCalledTimes(1);
+      expect(click.mock.instances[0].download).toBe('halo-query-media-match.zip');
+      expect(toaster.create).not.toHaveBeenCalled();
+      expect(container.querySelector('[aria-label="Export media configuration"]').disabled).toBe(false);
+      await act(async () => jest.advanceTimersByTimeAsync(1000));
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:fallback');
+    } finally {
+      click.mockRestore();
+      URL.createObjectURL = originalCreate;
+      URL.revokeObjectURL = originalRevoke;
+    }
   });
 
   it('imports at the media limit with all audio disabled without enabling the first source', async () => {
