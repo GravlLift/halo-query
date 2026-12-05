@@ -25,6 +25,9 @@ interface InventoryChange {
   ammo?: Partial<SlotAmmo>;
   grenades?: number[];
   equipment?: string;
+  /** Recorded slot contents; family undefined when the slot is empty. */
+  slotWeapon?: { slot: number; family: number | undefined };
+  heldSlot?: number;
 }
 
 export function projectInventories(
@@ -68,6 +71,21 @@ export function projectInventories(
   }
   for (const entry of data.states) {
     if (typeof entry.playerId !== 'number') continue;
+    for (const value of items(field(entry.state, 'weapons'))) {
+      const tick = number(field(value, 'tick'));
+      const slot = number(field(value, 'slot'));
+      if (tick === undefined || (slot !== 0 && slot !== 1)) continue;
+      add(entry.playerId, {
+        timeMs: (tick * 1000) / 60,
+        slotWeapon: { slot, family: tagNumber(field(value, 'weapon')) },
+      });
+    }
+    for (const value of items(field(entry.state, 'held'))) {
+      const tick = number(field(value, 'tick'));
+      const slot = number(field(value, 'slot'));
+      if (tick === undefined || (slot !== 0 && slot !== 1)) continue;
+      add(entry.playerId, { timeMs: (tick * 1000) / 60, heldSlot: slot });
+    }
     for (const kind of ['ammo', 'energy', 'heat', 'grenades']) {
       for (const value of items(field(entry.state, kind))) {
         const tick = number(field(value, 'tick'));
@@ -124,8 +142,18 @@ export function projectInventories(
       }
     }
   }
-  for (const own of changes.values())
+  for (const [player, own] of changes) {
     own.sort((first, second) => first.timeMs - second.timeMs);
+    // Recorded slot state supersedes weapons inferred from shots, pickups and switches.
+    if (own.some((change) => change.slotWeapon))
+      changes.set(
+        player,
+        own.filter(
+          (change) =>
+            change.family === undefined && change.drawnSlot === undefined,
+        ),
+      );
+  }
   const snapshots = new Map<string, InventorySnapshot>();
   for (const life of lives) {
     const own = changes.get(life.playerId) ?? [];
@@ -136,6 +164,12 @@ export function projectInventories(
     let drawnSlot = 0;
     const apply = (change: InventoryChange, live: boolean) => {
       if (change.grenades) grenades = change.grenades;
+      if (change.slotWeapon) {
+        const { slot, family } = change.slotWeapon;
+        if (family === undefined) weapons.delete(slot);
+        else weapons.set(slot, family);
+      }
+      if (change.heldSlot !== undefined) drawnSlot = change.heldSlot;
       if (change.ammo && change.weaponSlot !== undefined) {
         ammo.set(change.weaponSlot, {
           flags: 0,

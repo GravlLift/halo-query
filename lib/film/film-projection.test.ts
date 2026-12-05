@@ -166,6 +166,72 @@ describe('canonical inventory projection', () => {
     );
   });
 
+  it('uses recorded weapon slots and held slot from spawn over shot inference', () => {
+    const inventories = projectInventories(
+      {
+        events: [
+          {
+            tick: 70,
+            event: { type: 'shot', player: 7, weapon: tagId(sidekick) },
+          },
+        ],
+        states: [
+          {
+            playerId: 7,
+            state: {
+              weapons: [
+                { tick: 10, slot: 0, weapon: tagId(bandit) },
+                { tick: 10, slot: 1 },
+                { tick: 90, slot: 1, weapon: tagId(sidekick) },
+                { tick: 600, slot: 0 },
+                { tick: 600, slot: 1 },
+                { tick: 1198, slot: 0, weapon: tagId(bandit) },
+              ],
+              held: [
+                { tick: 10, slot: 1 },
+                { tick: 58, slot: 0 },
+                { tick: 90, slot: 1 },
+                { tick: 1198, slot: 0 },
+              ],
+              ammo: [
+                { tick: 10, slot: 0, loaded: 15, reserve: 45 },
+                { tick: 90, slot: 1, loaded: 12, reserve: 36 },
+              ],
+            },
+          },
+        ],
+      },
+      [
+        { ...life, endMs: 10000 },
+        { ...life, slot: 513, startMs: 20000, endMs: 30000 },
+      ],
+    );
+    const replay = createReplay(
+      {
+        ...positions,
+        actors: [
+          {
+            actor: 0,
+            lives: [
+              { ...life, endMs: 10000 },
+              { ...life, slot: 513, startMs: 20000, endMs: 30000 },
+            ],
+          },
+        ],
+      },
+      undefined,
+      undefined,
+      inventories,
+    );
+    assert.equal(replay.loadout(0, 1000)?.weapon, 'Bandit Evo');
+    assert.equal(replay.loadout(0, 1000)?.mag, 15);
+    assert.equal(replay.loadout(0, 1000)?.holstered, undefined);
+    assert.equal(replay.loadout(0, 1600)?.weapon, 'Mk51 Sidekick');
+    assert.equal(replay.loadout(0, 1600)?.holstered?.weapon, 'Bandit Evo');
+    assert.equal(replay.loadout(0, 20000)?.weapon, 'Bandit Evo');
+    assert.equal(replay.loadout(0, 20000)?.holstered, undefined);
+  });
+
   it('retains energy charge and grenade-only inventories without inventing ammunition', () => {
     const inventories = projectInventories(
       {
