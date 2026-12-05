@@ -9,6 +9,69 @@ import type { ZipWriter } from '@zip.js/zip.js';
 const MANIFEST = 'configuration.json';
 const MAX_MANIFEST_BYTES = 1024 * 1024;
 
+function mediaEntryPaths(configuration: MediaConfiguration): (string | null)[] {
+  const used = new Set<string>();
+  return configuration.items.map(({ source }) => {
+    if (source.kind !== 'file') return null;
+    let name = source.name
+      .replace(/[\u0000-\u001f<>:"/\\|?*]/g, '_')
+      .replace(/[. ]+$/g, '');
+    if (!name || name === '.' || name === '..') name = 'recording';
+    if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name))
+      name = `_${name}`;
+    const dot = name.lastIndexOf('.');
+    const stem = dot > 0 ? name.slice(0, dot) : name;
+    const extension = dot > 0 ? name.slice(dot) : '';
+    let candidate = name;
+    let suffix = 2;
+    while (used.has(candidate.normalize('NFC').toLowerCase()))
+      candidate = `${stem} (${suffix++})${extension}`;
+    used.add(candidate.normalize('NFC').toLowerCase());
+    return `media/${candidate}`;
+  });
+}
+
+function readMediaEntryPaths(
+  text: string,
+  configuration: MediaConfiguration,
+): (string | null)[] {
+  const manifest: unknown = JSON.parse(text);
+  if (
+    typeof manifest !== 'object' ||
+    manifest === null ||
+    !('mediaPaths' in manifest)
+  )
+    return configuration.items.map(({ source }, index) =>
+      source.kind === 'file' ? `media/${index}` : null,
+    );
+  const mediaPaths = manifest.mediaPaths;
+  if (
+    !Array.isArray(mediaPaths) ||
+    mediaPaths.length !== configuration.items.length
+  )
+    throw new Error('Invalid media bundle paths.');
+  const paths = configuration.items.map(({ source }, index) => {
+    const path: unknown = mediaPaths[index];
+    if (source.kind === 'twitch' && path === null) return null;
+    if (
+      source.kind !== 'file' ||
+      typeof path !== 'string' ||
+      !/^media\/[^/\\\u0000-\u001f<>:"|?*]+$/.test(path) ||
+      /[. ]$/.test(path) ||
+      /^media\/(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(path)
+    )
+      throw new Error('Invalid media bundle paths.');
+    return path;
+  });
+  const present = paths.filter((path) => path !== null);
+  if (
+    new Set(present.map((path) => path.normalize('NFC').toLowerCase())).size !==
+    present.length
+  )
+    throw new Error('Invalid media bundle paths.');
+  return paths;
+}
+
 export interface MediaExportProgress {
   completedBytes: number;
   totalBytes: number;
@@ -72,7 +135,8 @@ async function writeMediaBundle<Result>(
 ): Promise<Result> {
   if (sources.length !== configuration.items.length)
     throw new Error('Media configuration does not match the current sources.');
-  const manifest = new Blob([JSON.stringify(configuration)]);
+  const mediaPaths = mediaEntryPaths(configuration);
+  const manifest = new Blob([JSON.stringify({ ...configuration, mediaPaths })]);
   const totalBytes =
     manifest.size +
     sources.reduce(
@@ -104,7 +168,9 @@ async function writeMediaBundle<Result>(
         throw new Error(
           'Media configuration does not match the current recordings.',
         );
-      await writer.add(`media/${index}`, new BlobReader(source.file), {
+      const path = mediaPaths[index];
+      if (!path) throw new Error('Invalid media bundle path.');
+      await writer.add(path, new BlobReader(source.file), {
         onprogress: (loaded) =>
           onProgress?.({
             completedBytes: completedBytes + loaded,
@@ -159,10 +225,9 @@ export async function readMediaBundle(
           sourceName: MANIFEST,
         }),
     });
-    const configuration = parseMediaConfiguration(
-      await manifestBlob.text(),
-      matchId,
-    );
+    const manifestText = await manifestBlob.text();
+    const configuration = parseMediaConfiguration(manifestText, matchId);
+    const mediaPaths = readMediaEntryPaths(manifestText, configuration);
     const totalBytes =
       manifest.uncompressedSize +
       configuration.items.reduce(
@@ -172,8 +237,8 @@ export async function readMediaBundle(
       );
     let completedBytes = manifest.uncompressedSize;
     const expectedNames = new Set([MANIFEST]);
-    configuration.items.forEach(({ source }, index) => {
-      if (source.kind === 'file') expectedNames.add(`media/${index}`);
+    mediaPaths.forEach((path) => {
+      if (path) expectedNames.add(path);
     });
     if (
       entries.length !== expectedNames.size ||
@@ -192,7 +257,7 @@ export async function readMediaBundle(
         continue;
       }
       const entry = entries.find(
-        (candidate) => candidate.filename === `media/${index}`,
+        (candidate) => candidate.filename === mediaPaths[index],
       );
       if (
         !entry ||

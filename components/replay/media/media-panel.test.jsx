@@ -1,4 +1,4 @@
-import { act } from 'react';
+import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ChakraProvider, defaultSystem } from '@chakra-ui/react';
 import { MediaPanel } from './media-panel';
@@ -13,6 +13,7 @@ import { createMediaBundle, readMediaBundle, streamMediaBundle } from './media-b
 import { toaster } from '../../ui/toaster';
 import cssesc from 'cssesc';
 import { prepareMediaForExport } from './media-trim';
+import { MediaExportActivity } from './media-export-activity';
 
 jest.mock('../../ui/toaster', () => ({ toaster: { create: jest.fn() } }));
 jest.mock('./media-item', () => ({ MediaItem: jest.fn(() => null) }));
@@ -61,7 +62,6 @@ describe('media configuration validation', () => {
     null,
     { ...configuration, version: 2 },
     { ...configuration, volume: 1.5 },
-    { ...configuration, items: Array(5).fill(configuration.items[0]) },
     { ...configuration, items: [{ ...configuration.items[0], offsetSec: null }] },
     { ...configuration, items: [{ ...configuration.items[0], audible: 'true' }] },
     { ...configuration, items: [{ ...configuration.items[0], source: { kind: 'twitch', url: 'https://example.com/videos/123' } }] },
@@ -73,6 +73,11 @@ describe('media configuration validation', () => {
   it('rejects another match and malformed JSON', () => {
     expect(() => parseMediaConfiguration(JSON.stringify(configuration), 'another-match')).toThrow('different match');
     expect(() => parseMediaConfiguration('{', 'match')).toThrow();
+  });
+
+  it('accepts configurations with more than four media items', () => {
+    const expanded = { ...configuration, items: Array(5).fill(configuration.items[0]) };
+    expect(parseMediaConfiguration(JSON.stringify(expanded), 'match').items).toHaveLength(5);
   });
 });
 
@@ -119,6 +124,138 @@ describe('media audio hover card', () => {
     delete globalThis.ResizeObserver;
   });
 
+  it('accepts multiple recordings dropped on Add Media without altering its click behavior', async () => {
+    await act(async () => root.render(<ChakraProvider value={defaultSystem}><MediaPanel
+      clock={{ current: 0 }} timeMs={0} playing={false} speed={1} waiting={false}
+      aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01', UgcGameVariant: {}, MapVariant: {} } }} matchDurationMs={0}
+    /></ChakraProvider>));
+    const button = container.querySelector('[aria-label="Add media"]');
+    const files = [new File(['video'], 'one.mp4', { type: 'video/mp4' }), new File(['audio'], 'two.mp3', { type: 'audio/mpeg' })];
+    const transfer = { types: ['Files'], files, dropEffect: 'none' };
+    const over = new Event('dragover', { bubbles: true, cancelable: true });
+    Object.defineProperty(over, 'dataTransfer', { value: transfer });
+    await act(async () => button.dispatchEvent(over));
+    expect(over.defaultPrevented).toBe(true);
+    expect(transfer.dropEffect).toBe('copy');
+    const drop = new Event('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, 'dataTransfer', { value: transfer });
+    await act(async () => button.dispatchEvent(drop));
+    await act(async () => jest.advanceTimersByTimeAsync(100));
+    expect(drop.defaultPrevented).toBe(true);
+    expect(MediaItem.mock.calls.slice(-2).map(([item]) => item.source.file)).toEqual(files);
+    await act(async () => jest.advanceTimersByTimeAsync(100));
+    expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull();
+    await act(async () => button.click());
+    await act(async () => jest.advanceTimersByTimeAsync(50));
+    expect(document.querySelector('[aria-label="Twitch VOD URL"]')).not.toBeNull();
+  });
+
+  it('imports a dropped configuration with the existing import flow', async () => {
+    const configuration = {
+      version: 1, matchId: 'match', volume: 0.4,
+      items: [{ source: { kind: 'twitch', url: 'https://twitch.tv/videos/123' }, offsetSec: 7, audible: true }],
+    };
+    readMediaBundle.mockResolvedValueOnce({ configuration, sources: [{ kind: 'twitch', video: { id: '123' } }] });
+    await act(async () => root.render(<ChakraProvider value={defaultSystem}><MediaPanel
+      clock={{ current: 0 }} timeMs={0} playing={false} speed={1} waiting={false}
+      aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01', UgcGameVariant: {}, MapVariant: {} } }} matchDurationMs={0}
+    /></ChakraProvider>));
+    const button = container.querySelector('[aria-label="Add media"]');
+    const file = new File(['zip'], 'config.zip', { type: 'application/zip' });
+    const drop = new Event('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, 'dataTransfer', { value: { types: ['Files'], files: [file] } });
+    await act(async () => button.dispatchEvent(drop));
+    await act(async () => jest.advanceTimersByTimeAsync(100));
+    expect(drop.defaultPrevented).toBe(true);
+    expect(readMediaBundle).toHaveBeenCalledWith(file, 'match', expect.any(AbortSignal), expect.any(Function));
+    expect(MediaItem.mock.calls.at(-1)[0]).toMatchObject({ source: { kind: 'twitch', video: { id: '123' } }, initialOffsetSec: 7, volume: 0.4 });
+  });
+
+  it('handles a dropped recording only once in React Strict Mode', async () => {
+    MediaItem.mockImplementation(({ source }) => <div data-recording={source.file?.name} />);
+    try {
+      await act(async () => root.render(<React.StrictMode><ChakraProvider value={defaultSystem}><MediaPanel
+        clock={{ current: 0 }} timeMs={0} playing={false} speed={1} waiting={false}
+        aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01', UgcGameVariant: {}, MapVariant: {} } }} matchDurationMs={0}
+      /></ChakraProvider></React.StrictMode>));
+      const drop = new Event('drop', { bubbles: true, cancelable: true });
+      Object.defineProperty(drop, 'dataTransfer', { value: { types: ['Files'], files: [new File(['video'], 'once.mp4', { type: 'video/mp4' })] } });
+      await act(async () => container.querySelector('[aria-label="Add media"]').dispatchEvent(drop));
+      await act(async () => jest.advanceTimersByTimeAsync(100));
+      expect(container.querySelectorAll('[data-recording="once.mp4"]')).toHaveLength(1);
+    } finally { MediaItem.mockImplementation(() => null); }
+  });
+
+  it('relinks a recording dropped together with a legacy configuration', async () => {
+    const recording = new File(['video'], 'recording.MP4', { lastModified: 123 });
+    const source = { kind: 'file', file: recording };
+    const configuration = { version: 1, matchId: 'match', volume: 0.7, items: [{ source: saveMediaSource(source), offsetSec: -3, audible: true }] };
+    const json = new File(['json'], 'configuration.JSON');
+    json.text = async () => JSON.stringify(configuration);
+    await act(async () => root.render(<ChakraProvider value={defaultSystem}><MediaPanel
+      clock={{ current: 0 }} timeMs={0} playing={false} speed={1} waiting={false}
+      aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01', UgcGameVariant: {}, MapVariant: {} } }} matchDurationMs={0}
+    /></ChakraProvider>));
+    const drop = new Event('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, 'dataTransfer', { value: { types: ['Files'], files: [json, recording] } });
+    await act(async () => container.querySelector('[aria-label="Add media"]').dispatchEvent(drop));
+    await act(async () => jest.advanceTimersByTimeAsync(100));
+    const imported = MediaItem.mock.calls.at(-1)[0];
+    expect(imported.source.file).toBe(recording);
+    expect(imported.initialOffsetSec).toBe(-3);
+    expect(imported.volume).toBe(0.7);
+    expect(readMediaBundle).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [[new File(['bad'], 'notes.txt', { type: 'text/plain' })], 'Select video, audio'],
+    [Array.from({ length: 6 }, (_, index) => new File(['video'], `${index}.mp4`, { type: 'video/mp4' })), 'up to 5 files'],
+    [[new File(['zip'], 'one.zip'), new File(['zip'], 'two.zip')], 'one media configuration'],
+  ])('shows a picker error for an invalid file drop', async (files, message) => {
+    await act(async () => root.render(<ChakraProvider value={defaultSystem}><MediaPanel
+      clock={{ current: 0 }} timeMs={0} playing={false} speed={1} waiting={false}
+      aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01', UgcGameVariant: {}, MapVariant: {} } }} matchDurationMs={0}
+    /></ChakraProvider>));
+    const drop = new Event('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, 'dataTransfer', { value: { types: ['Files'], files } });
+    await act(async () => container.querySelector('[aria-label="Add media"]').dispatchEvent(drop));
+    await act(async () => jest.advanceTimersByTimeAsync(100));
+    expect(document.querySelector('[role="alert"]').textContent).toContain(message);
+    expect(document.querySelector('[aria-label="Media or configuration files"]')).not.toBeNull();
+    expect(MediaItem).not.toHaveBeenCalled();
+  });
+
+  it('ignores text and internal reorder drags on Add Media', async () => {
+    MediaItem.mockImplementation(({ dragHandleProps }) => <button {...dragHandleProps}>Media</button>);
+    try {
+      await act(async () => root.render(<ChakraProvider value={defaultSystem}><MediaPanel
+        clock={{ current: 0 }} timeMs={0} playing={false} speed={1} waiting={false}
+        aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01', UgcGameVariant: {}, MapVariant: {} } }} matchDurationMs={0}
+      /></ChakraProvider>));
+      const button = container.querySelector('[aria-label="Add media"]');
+      const textOver = new Event('dragover', { bubbles: true, cancelable: true });
+      Object.defineProperty(textOver, 'dataTransfer', { value: { types: ['text/plain'], files: [] } });
+      await act(async () => button.dispatchEvent(textOver));
+      expect(textOver.defaultPrevented).toBe(false);
+      await addMedia(container);
+      await act(async () => jest.advanceTimersByTimeAsync(100));
+      const handle = container.querySelector('[draggable="true"]');
+      const start = new Event('dragstart', { bubbles: true, cancelable: true });
+      Object.defineProperty(start, 'dataTransfer', { value: { setData: jest.fn(), effectAllowed: '' } });
+      await act(async () => handle.dispatchEvent(start));
+      const over = new Event('dragover', { bubbles: true, cancelable: true });
+      Object.defineProperty(over, 'dataTransfer', { value: { types: ['Files'], files: [] } });
+      await act(async () => button.dispatchEvent(over));
+      expect(over.defaultPrevented).toBe(false);
+      const drop = new Event('drop', { bubbles: true, cancelable: true });
+      Object.defineProperty(drop, 'dataTransfer', { value: { types: ['Files'], files: [new File(['x'], 'extra.mp4')] } });
+      await act(async () => button.dispatchEvent(drop));
+      expect(drop.defaultPrevented).toBe(false);
+      expect(container.querySelectorAll('[draggable="true"]')).toHaveLength(1);
+      expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull();
+    } finally { MediaItem.mockImplementation(() => null); }
+  });
+
   it('exports a media bundle and restores it in a fresh session without relinking', async () => {
     jest.useRealTimers();
     const originalCreate = URL.createObjectURL;
@@ -130,7 +267,7 @@ describe('media audio hover card', () => {
     const props = {
       clock: { current: 0 }, timeMs: 0, playing: false, speed: 1,
       waiting: false, aligning: false, onAligningChange: jest.fn(),
-      match: { MatchId: 'match', MatchInfo: { StartTime: '2024-01-01' } }, matchDurationMs: 100000,
+      match: { MatchId: 'match', MatchInfo: { StartTime: '2024-01-01', UgcGameVariant: {}, MapVariant: {} } }, matchDurationMs: 100000,
     };
     try {
       await act(async () => root.render(<ChakraProvider value={defaultSystem}><MediaPanel {...props} /></ChakraProvider>));
@@ -144,7 +281,7 @@ describe('media audio hover card', () => {
       jest.useFakeTimers();
       await act(async () => container.querySelector('[aria-label="Export media configuration"]').click());
       expect(click).toHaveBeenCalledTimes(1);
-      expect(click.mock.instances[0].download).toBe('halo-query-media-match.zip');
+      expect(click.mock.instances[0].download).toBe('2024-01-01 00:00 - match.zip');
       await act(async () => jest.advanceTimersByTime(1000));
       expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:configuration');
       jest.useRealTimers();
@@ -207,7 +344,7 @@ describe('media audio hover card', () => {
     });
     await act(async () => root.render(<ChakraProvider value={defaultSystem}><MediaPanel
       clock={{ current: 0 }} timeMs={0} playing={false} speed={1} waiting={false}
-      aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01' } }} matchDurationMs={0}
+      aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01', UgcGameVariant: {}, MapVariant: {} } }} matchDurationMs={0}
     /></ChakraProvider>));
     await addMedia(container);
     const previous = MediaItem.mock.calls.at(-1)[0].source.file;
@@ -269,7 +406,7 @@ describe('media audio hover card', () => {
     try {
       await act(async () => root.render(<ChakraProvider value={defaultSystem}><MediaPanel
         clock={{ current: 0 }} timeMs={0} playing={false} speed={1} waiting={false}
-        aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01' } }} matchDurationMs={100000}
+        aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01', UgcGameVariant: {}, MapVariant: {} } }} matchDurationMs={100000}
       /></ChakraProvider>));
       await addMedia(container);
       await act(async () => MediaItem.mock.calls.at(-1)[0].onOffsetChange(10));
@@ -293,7 +430,7 @@ describe('media audio hover card', () => {
     createMediaBundle.mockRejectedValueOnce(new Error('ZIP write failed'));
     await act(async () => root.render(<ChakraProvider value={defaultSystem}><MediaPanel
       clock={{ current: 0 }} timeMs={0} playing={false} speed={1} waiting={false}
-      aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01' } }} matchDurationMs={100000}
+      aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01', UgcGameVariant: {}, MapVariant: {} } }} matchDurationMs={100000}
     /></ChakraProvider>));
     await addMedia(container);
     await act(async () => MediaItem.mock.calls.at(-1)[0].onOffsetChange(10));
@@ -312,7 +449,7 @@ describe('media audio hover card', () => {
     try {
       await act(async () => root.render(<ChakraProvider value={defaultSystem}><MediaPanel
         clock={{ current: 0 }} timeMs={0} playing={false} speed={1} waiting={false}
-        aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01' } }} matchDurationMs={0}
+        aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01', UgcGameVariant: {}, MapVariant: {} } }} matchDurationMs={0}
       /></ChakraProvider>));
       await addMedia(container);
       await act(async () => MediaItem.mock.calls.at(-1)[0].onOffsetChange(2));
@@ -341,7 +478,7 @@ describe('media audio hover card', () => {
     const props = {
       clock: { current: 0 }, timeMs: 0, playing: false, speed: 1, waiting: false,
       aligning: false, onAligningChange: () => {},
-      match: { MatchId: 'match', MatchInfo: { StartTime: '2024-01-01' } }, matchDurationMs: 0,
+      match: { MatchId: 'match', MatchInfo: { StartTime: '2024-01-01', UgcGameVariant: {}, MapVariant: {} } }, matchDurationMs: 0,
     };
     const render = (next) => root.render(<ChakraProvider value={defaultSystem}><MediaPanel {...next} /></ChakraProvider>);
     const exportMedia = async () => act(async () => container.querySelector('[aria-label="Export media configuration"]').click());
@@ -408,7 +545,7 @@ describe('media audio hover card', () => {
     try {
       await act(async () => root.render(<ChakraProvider value={defaultSystem}><MediaPanel
         clock={{ current: 0 }} timeMs={0} playing={false} speed={1} waiting={false}
-        aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01' } }} matchDurationMs={0}
+        aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01', UgcGameVariant: {}, MapVariant: {} } }} matchDurationMs={0}
       /></ChakraProvider>));
       await addMedia(container);
       await act(async () => MediaItem.mock.calls.at(-1)[0].onOffsetChange(2));
@@ -426,21 +563,21 @@ describe('media audio hover card', () => {
     }
   });
 
-  it('replaces the export button with progress and shows failures in a toast', async () => {
+  it('shows export progress in the floating control and failures in a toast', async () => {
     let reportProgress;
     let fail;
     createMediaBundle.mockImplementationOnce((_, __, onProgress) => {
       reportProgress = onProgress;
       return new Promise((_, reject) => { fail = reject; });
     });
-    await act(async () => root.render(<ChakraProvider value={defaultSystem}><MediaPanel
+    await act(async () => root.render(<ChakraProvider value={defaultSystem}><MediaExportActivity /><MediaPanel
       clock={{ current: 0 }} timeMs={0} playing={false} speed={1} waiting={false}
-      aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01' } }} matchDurationMs={0}
+      aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01', UgcGameVariant: {}, MapVariant: {} } }} matchDurationMs={0}
     /></ChakraProvider>));
     await addMedia(container);
     await act(async () => MediaItem.mock.calls.at(-1)[0].onOffsetChange(0));
     await act(async () => container.querySelector('[aria-label="Export media configuration"]').click());
-    expect(container.querySelector('[aria-label="Export media configuration"]')).toBeNull();
+    expect(container.querySelector('[aria-label="Export media configuration"]').disabled).toBe(true);
     expect(container.querySelector('[role="progressbar"]')).not.toBeNull();
     await act(async () => {
       jest.advanceTimersByTime(100);
@@ -469,7 +606,7 @@ describe('media audio hover card', () => {
     try {
       await act(async () => root.render(<ChakraProvider value={defaultSystem}><MediaPanel
         clock={{ current: 0 }} timeMs={0} playing={false} speed={1} waiting={false}
-        aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01' } }} matchDurationMs={0}
+        aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01', UgcGameVariant: {}, MapVariant: {} } }} matchDurationMs={0}
       /></ChakraProvider>));
       await addMedia(container);
       await act(async () => MediaItem.mock.calls.at(-1)[0].onOffsetChange(0));
@@ -478,7 +615,7 @@ describe('media audio hover card', () => {
       expect(createMediaBundle).toHaveBeenCalledTimes(1);
       expect(streamMediaBundle).not.toHaveBeenCalled();
       expect(click).toHaveBeenCalledTimes(1);
-      expect(click.mock.instances[0].download).toBe('halo-query-media-match.zip');
+      expect(click.mock.instances[0].download).toBe('2024-01-01 00:00 - match.zip');
       await act(async () => jest.advanceTimersByTimeAsync(1000));
     } finally {
       if (userAgent) Object.defineProperty(navigator, 'userAgent', userAgent);
@@ -500,13 +637,13 @@ describe('media audio hover card', () => {
     });
     await act(async () => root.render(<ChakraProvider value={defaultSystem}><MediaPanel
       clock={{ current: 0 }} timeMs={0} playing={false} speed={1} waiting={false}
-      aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01' } }} matchDurationMs={0}
+      aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01', UgcGameVariant: {}, MapVariant: {} } }} matchDurationMs={0}
     /></ChakraProvider>));
     await addMedia(container);
     const source = MediaItem.mock.calls.at(-1)[0].source;
     await act(async () => MediaItem.mock.calls.at(-1)[0].onOffsetChange(0));
     await act(async () => container.querySelector('[aria-label="Export media configuration"]').click());
-    expect(picker).toHaveBeenCalledWith(expect.objectContaining({ suggestedName: 'halo-query-media-match.zip' }));
+    expect(picker).toHaveBeenCalledWith(expect.objectContaining({ suggestedName: '2024-01-01 00:00 - match.zip' }));
     expect(createMediaBundle).not.toHaveBeenCalled();
     if (outcome === 'cancel') {
       expect(streamMediaBundle).not.toHaveBeenCalled();
@@ -540,7 +677,7 @@ describe('media audio hover card', () => {
     try {
       await act(async () => root.render(<ChakraProvider value={defaultSystem}><MediaPanel
         clock={{ current: 0 }} timeMs={0} playing={false} speed={1} waiting={false}
-        aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01' } }} matchDurationMs={0}
+        aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01', UgcGameVariant: {}, MapVariant: {} } }} matchDurationMs={0}
       /></ChakraProvider>));
       await addMedia(container);
       await act(async () => MediaItem.mock.calls.at(-1)[0].onOffsetChange(0));
@@ -581,7 +718,7 @@ describe('media audio hover card', () => {
     try {
       await act(async () => root.render(<ChakraProvider value={defaultSystem}><MediaPanel
         clock={{ current: 0 }} timeMs={0} playing={false} speed={1} waiting={false}
-        aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01' } }} matchDurationMs={0}
+        aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01', UgcGameVariant: {}, MapVariant: {} } }} matchDurationMs={0}
       /></ChakraProvider>));
       await addMedia(container);
       await act(async () => MediaItem.mock.calls.at(-1)[0].onOffsetChange(0));
@@ -589,7 +726,7 @@ describe('media audio hover card', () => {
       expect(createMediaBundle).toHaveBeenCalledTimes(1);
       expect(streamMediaBundle).not.toHaveBeenCalled();
       expect(click).toHaveBeenCalledTimes(1);
-      expect(click.mock.instances[0].download).toBe('halo-query-media-match.zip');
+      expect(click.mock.instances[0].download).toBe('2024-01-01 00:00 - match.zip');
       expect(toaster.create).not.toHaveBeenCalled();
       expect(container.querySelector('[aria-label="Export media configuration"]').disabled).toBe(false);
       await act(async () => jest.advanceTimersByTimeAsync(1000));
@@ -608,7 +745,7 @@ describe('media audio hover card', () => {
     };
     await act(async () => root.render(<ChakraProvider value={defaultSystem}><MediaPanel
       clock={{ current: 0 }} timeMs={0} playing={false} speed={1} waiting={false}
-      aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01' } }} matchDurationMs={0}
+      aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01', UgcGameVariant: {}, MapVariant: {} } }} matchDurationMs={0}
     /></ChakraProvider>));
     await addMedia(container, 4);
     expect(container.querySelector('[aria-label="Add media"]').disabled).toBe(false);
@@ -636,7 +773,7 @@ describe('media audio hover card', () => {
     configFile.text = async () => JSON.stringify(configuration);
     await act(async () => root.render(<ChakraProvider value={defaultSystem}><MediaPanel
       clock={{ current: 0 }} timeMs={0} playing={false} speed={1} waiting={false}
-      aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01' } }} matchDurationMs={0}
+      aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01', UgcGameVariant: {}, MapVariant: {} } }} matchDurationMs={0}
     /></ChakraProvider>));
     await act(async () => container.querySelector('[aria-label="Add media"]').click());
     await act(async () => jest.advanceTimersByTimeAsync(50));
@@ -678,7 +815,7 @@ describe('media audio hover card', () => {
     };
     await act(async () => root.render(<ChakraProvider value={defaultSystem}><MediaPanel
       clock={{ current: 0 }} timeMs={0} playing={false} speed={1} waiting={false}
-      aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01' } }} matchDurationMs={0}
+      aligning={false} onAligningChange={() => {}} match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01', UgcGameVariant: {}, MapVariant: {} } }} matchDurationMs={0}
     /></ChakraProvider>));
     await act(async () => container.querySelector('[aria-label="Add media"]').click());
     await act(async () => jest.advanceTimersByTimeAsync(50));
@@ -736,7 +873,7 @@ describe('media audio hover card', () => {
           <MediaPanel
             clock={{ current: 0 }} timeMs={0} playing={false} speed={1}
             waiting={false} aligning={false} onAligningChange={() => {}}
-            match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01' } }}
+            match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01', UgcGameVariant: {}, MapVariant: {} } }}
             matchDurationMs={0}
           />
         </ChakraProvider>,
@@ -780,7 +917,7 @@ describe('media audio hover card', () => {
             waiting={false}
             aligning={false}
             onAligningChange={() => {}}
-            match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01' } }}
+            match={{ MatchId: 'match', MatchInfo: { StartTime: '2024-01-01', UgcGameVariant: {}, MapVariant: {} } }}
             matchDurationMs={0}
           />
         </ChakraProvider>,
@@ -971,7 +1108,7 @@ describe('media audio hover card', () => {
     const props = {
       clock, timeMs: 10000, playing: false, speed: 1, waiting: false,
       aligning: false, onAligningChange: () => {},
-      match: { MatchId: 'match', MatchInfo: { StartTime: '2024-01-01' } },
+      match: { MatchId: 'match', MatchInfo: { StartTime: '2024-01-01', UgcGameVariant: {}, MapVariant: {} } },
       matchDurationMs: 100000,
     };
     const render = (next) => root.render(

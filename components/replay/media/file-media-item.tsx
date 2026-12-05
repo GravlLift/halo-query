@@ -148,17 +148,6 @@ export function FileMediaItem({
   }, [playback.aligning, playback.clock, player, offset, applyOffset]);
 
   const onPlayerSeeked = useCallback(() => {
-    console.log(
-      `[media seek] ${new Date().toISOString()} ${file.name} (${seekId}): seeked event`,
-      {
-        programmatic: programmaticSeek.current,
-        sinceSeekingMs:
-          lastSeekAt.current === undefined
-            ? null
-            : performance.now() - lastSeekAt.current,
-        currentSec: player?.currentTime,
-      },
-    );
     if (programmaticSeek.current) programmaticSeek.current = false;
     else onPlayerTimeChange();
   }, [file.name, onPlayerTimeChange, player, seekId]);
@@ -225,21 +214,6 @@ export function FileMediaItem({
       setLoadError(e.currentTarget.error?.message ?? 'Unable to load media.'),
     onSeeking: (event) => {
       const now = performance.now();
-      console.log(
-        `[media seek] ${new Date().toISOString()} ${file.name} (${seekId}): seeking event`,
-        {
-          targetSec: event.currentTarget.currentTime,
-          replaySec: playback.clock.current / 1000,
-          expectedSec:
-            offset === undefined
-              ? undefined
-              : targetMediaTime(playback.clock.current, offset),
-          sincePreviousSeekingMs:
-            lastSeekAt.current === undefined ? null : now - lastSeekAt.current,
-          playing: playback.playing,
-          aligning: playback.aligning,
-        },
-      );
       lastSeekAt.current = now;
       if (!playback.aligning) programmaticSeek.current = true;
     },

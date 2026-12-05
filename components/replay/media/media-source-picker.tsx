@@ -11,7 +11,7 @@ import {
   Text,
 } from '@chakra-ui/react';
 import { Link, Upload } from 'lucide-react';
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AUDIO_EXTENSIONS, VIDEO_EXTENSIONS } from './file-media-item';
 import { parseTwitchVideoUrl, type TwitchVideo } from './twitch';
 import type { MediaConfiguration } from './media-configuration';
@@ -43,11 +43,13 @@ export function MediaSourcePicker({
   matchId,
   files,
   onImport,
+  initialFiles,
 }: {
   onSelect: (source: MediaSource) => void;
   matchId: string;
   files: File[];
   onImport: (configuration: MediaConfiguration, sources: MediaSource[]) => void;
+  initialFiles?: File[];
 }) {
   const [twitchUrl, setTwitchUrl] = useState('');
   const [twitchError, setTwitchError] = useState<string>();
@@ -56,6 +58,63 @@ export function MediaSourcePicker({
     file: File;
     files: File[];
   }>();
+  const processedDrop = useRef(false);
+
+  const selectFiles = useCallback(
+    (acceptedFiles: File[]) => {
+      if (acceptedFiles.length === 0) return;
+      setFileError(undefined);
+      const configurations = acceptedFiles.filter(
+        (file) =>
+          file.type === 'application/json' ||
+          file.name.toLowerCase().endsWith('.json') ||
+          isMediaBundle(file),
+      );
+      if (configurations.length > 1) {
+        setFileError('Select one media configuration at a time.');
+        return;
+      }
+      const mediaFiles = acceptedFiles.filter(
+        (file) => !configurations.includes(file),
+      );
+      if (configurations.length === 1) {
+        setConfiguration({
+          file: configurations[0],
+          files: [...files, ...mediaFiles],
+        });
+        return;
+      }
+      for (const file of mediaFiles) onSelect({ kind: 'file', file });
+    },
+    [files, onSelect],
+  );
+
+  useEffect(() => {
+    if (!initialFiles || processedDrop.current) return;
+    processedDrop.current = true;
+    if (initialFiles.length > 5) {
+      setFileError('Select up to 5 files at a time.');
+      return;
+    }
+    const accepted = initialFiles.every((file) => {
+      const name = file.name.toLowerCase();
+      return (
+        file.type.startsWith('video/') ||
+        file.type.startsWith('audio/') ||
+        file.type === 'application/json' ||
+        isMediaBundle(file) ||
+        name.endsWith('.json') ||
+        [...VIDEO_EXTENSIONS, ...AUDIO_EXTENSIONS].some((extension) =>
+          name.endsWith(extension),
+        )
+      );
+    });
+    if (!accepted) {
+      setFileError('Select video, audio, or a media configuration file.');
+      return;
+    }
+    selectFiles(initialFiles);
+  }, [initialFiles, selectFiles]);
 
   const submitTwitch = () => {
     const video = parseTwitchVideoUrl(twitchUrl);
@@ -76,33 +135,7 @@ export function MediaSourcePicker({
             acceptedFiles={[]}
             alignItems="stretch"
             minW={0}
-            onFileChange={({ acceptedFiles }) => {
-              if (acceptedFiles.length === 0) return;
-              setFileError(undefined);
-              const configurations = acceptedFiles.filter(
-                (file) =>
-                  file.type === 'application/json' ||
-                  file.name.toLowerCase().endsWith('.json') ||
-                  isMediaBundle(file),
-              );
-              if (configurations.length > 1) {
-                setFileError('Select one media configuration at a time.');
-                return;
-              }
-              const mediaFiles = acceptedFiles.filter(
-                (file) => !configurations.includes(file),
-              );
-              if (configurations.length === 1) {
-                setConfiguration({
-                  file: configurations[0],
-                  files: [...files, ...mediaFiles],
-                });
-                return;
-              }
-              for (const file of mediaFiles) {
-                onSelect({ kind: 'file', file });
-              }
-            }}
+            onFileChange={({ acceptedFiles }) => selectFiles(acceptedFiles)}
           >
             <FileUpload.HiddenInput aria-label="Media or configuration files" />
             <FileUpload.Dropzone flex={1} minH="120px" px={3}>

@@ -9,7 +9,7 @@ import {
   saveMediaSource,
 } from './media-configuration';
 import type { MediaSource } from './media-source-picker';
-import { BlobReader, BlobWriter, ZipWriter } from '@zip.js/zip.js';
+import { BlobReader, BlobWriter, ZipReader, ZipWriter } from '@zip.js/zip.js';
 
 describe('self-contained media bundles', () => {
   const recording = new File(['checksum-payload-87654321'], 'recording.mp4', {
@@ -85,6 +85,14 @@ describe('self-contained media bundles', () => {
       ),
     ).toBe(true);
     expect(bundle.type).toBe('application/zip');
+    const zip = new ZipReader(new BlobReader(bundle), { useWebWorkers: false });
+    const entries = await zip.getEntries();
+    expect(entries.map((entry) => entry.filename)).toEqual([
+      'configuration.json',
+      'media/recording.mp4',
+      'media/recording (2).mp4',
+    ]);
+    await zip.close();
     const importProgress = jest.fn();
     const restored = await readMediaBundle(
       bundle,
@@ -153,6 +161,159 @@ describe('self-contained media bundles', () => {
     const source = restored.sources[0];
     if (source.kind !== 'file') throw new Error('Missing recording.');
     expect(await source.file.text()).toBe(await recording.text());
+  });
+
+  it('imports older indexed archives even when recording names are numeric or repeated', async () => {
+    const first = new File(['first'], '1', { lastModified: 1 });
+    const second = new File(['second'], '0', { lastModified: 2 });
+    const sources: MediaSource[] = [
+      { kind: 'file', file: first },
+      { kind: 'file', file: second },
+    ];
+    const oldConfiguration: MediaConfiguration = {
+      ...configuration,
+      items: sources.map((source, index) => ({
+        source: saveMediaSource(source),
+        offsetSec: index - 2,
+        audible: index === 1,
+      })),
+    };
+    const bundle = await makeArchive([
+      {
+        name: 'configuration.json',
+        blob: new Blob([JSON.stringify(oldConfiguration)]),
+      },
+      { name: 'media/0', blob: first },
+      { name: 'media/1', blob: second },
+    ]);
+    const restored = await readMediaBundle(bundle, 'match');
+    expect(restored.configuration).toEqual(oldConfiguration);
+    const files = restored.sources.filter((source) => source.kind === 'file');
+    expect(
+      await Promise.all(files.map((source) => source.file.text())),
+    ).toEqual(['first', 'second']);
+    expect(files.map((source) => source.file.name)).toEqual(['1', '0']);
+    const newBundle = await createMediaBundle(oldConfiguration, sources);
+    const newRestored = await readMediaBundle(newBundle, 'match');
+    const newFiles = newRestored.sources.filter(
+      (source) => source.kind === 'file',
+    );
+    expect(
+      await Promise.all(newFiles.map((source) => source.file.text())),
+    ).toEqual(['first', 'second']);
+    expect(newFiles.map((source) => source.file.name)).toEqual(['1', '0']);
+  });
+
+  it('creates safe, extraction-friendly names and distinct entries for collisions', async () => {
+    const names = [
+      'Match.mp4',
+      'match.MP4',
+      'Match (2).mp4',
+      '../escape.wav',
+      'CON.mp4',
+      'trimmed. ',
+      'caf\u00e9.flac',
+      'cafe\u0301.flac',
+    ];
+    const files = names.map(
+      (name, index) => new File([String(index)], name, { lastModified: index }),
+    );
+    const sources: MediaSource[] = files.map((file) => ({
+      kind: 'file',
+      file,
+    }));
+    const config: MediaConfiguration = {
+      ...configuration,
+      items: sources.map((source, index) => ({
+        source: saveMediaSource(source),
+        offsetSec: index,
+        audible: false,
+      })),
+    };
+    const bundle = await createMediaBundle(config, sources);
+    const reader = new ZipReader(new BlobReader(bundle), {
+      useWebWorkers: false,
+    });
+    const entries = await reader.getEntries();
+    expect(entries.map((entry) => entry.filename)).toEqual([
+      'configuration.json',
+      'media/Match.mp4',
+      'media/match (2).MP4',
+      'media/Match (2) (2).mp4',
+      'media/.._escape.wav',
+      'media/_CON.mp4',
+      'media/trimmed',
+      'media/caf\u00e9.flac',
+      'media/cafe\u0301 (2).flac',
+    ]);
+    for (const [index, entry] of entries.slice(1).entries()) {
+      if (entry.directory) throw new Error('Expected file entry');
+      expect(
+        await (
+          await entry.getData(new BlobWriter(), { checkSignature: true })
+        ).text(),
+      ).toBe(String(index));
+    }
+    await reader.close();
+    const restored = await readMediaBundle(bundle, 'match');
+    expect(
+      restored.sources.map((source) =>
+        source.kind === 'file' ? source.file.name : '',
+      ),
+    ).toEqual(names);
+  });
+
+  it.each([
+    [['media/../outside']],
+    [['media/..']],
+    [['media/a\\b']],
+    [['media/CON.mp4']],
+    [['media/a:stream']],
+    [['media/name.']],
+    [['other/file']],
+    [[null]],
+    [[5]],
+    [[]],
+  ])('rejects unsafe or invalid manifest paths %j', async (mediaPaths) => {
+    const bundle = await makeArchive([
+      {
+        name: 'configuration.json',
+        blob: new Blob([JSON.stringify({ ...configuration, mediaPaths })]),
+      },
+      { name: 'media/0', blob: recording },
+    ]);
+    await expect(readMediaBundle(bundle, 'match')).rejects.toThrow(
+      'Invalid media bundle paths',
+    );
+  });
+
+  it('rejects duplicate paths and Twitch entries mapped to local files', async () => {
+    const config: MediaConfiguration = {
+      ...configuration,
+      items: [
+        configuration.items[0],
+        configuration.items[0],
+        {
+          source: { kind: 'twitch', url: 'https://twitch.tv/videos/123' },
+          offsetSec: 0,
+          audible: false,
+        },
+      ],
+    };
+    for (const mediaPaths of [
+      ['media/a', 'media/A', null],
+      ['media/a', 'media/b', 'media/c'],
+    ]) {
+      const bundle = await makeArchive([
+        {
+          name: 'configuration.json',
+          blob: new Blob([JSON.stringify({ ...config, mediaPaths })]),
+        },
+      ]);
+      await expect(readMediaBundle(bundle, 'match')).rejects.toThrow(
+        'Invalid media bundle paths',
+      );
+    }
   });
 
   it('releases the destination after generation fails so the caller can abort without committing', async () => {
@@ -260,7 +421,9 @@ describe('self-contained media bundles', () => {
       { kind: 'file', file: recording },
     ]);
     const bytes = new Uint8Array(await archive.arrayBuffer());
-    const payload = new TextEncoder().encode(JSON.stringify(configuration));
+    const payload = new TextEncoder().encode(
+      JSON.stringify(configuration).slice(0, 20),
+    );
     const offset = bytes.findIndex((_, index) =>
       payload.every((value, position) => bytes[index + position] === value),
     );

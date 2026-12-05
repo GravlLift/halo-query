@@ -24,6 +24,7 @@ import { NavigationMenu } from '../components/navigation-menu';
 import PlayerSearch from '../components/player-search/player-search';
 import PrivacyWarningModal from '../components/privacy-warning-modal';
 import { Toaster } from '../components/ui/toaster';
+import { MediaExportActivity } from '../components/replay/media/media-export-activity';
 import { VerticalCenter } from '../components/vertical-center';
 import { appInsights } from '../lib/application-insights/client';
 import '../lib/client-polyfills';
@@ -90,7 +91,7 @@ export function LayoutClient({ children }: { children: React.ReactNode }) {
         errorHandler(e.reason);
       }
     },
-    undefined
+    undefined,
   );
   useEventListener(
     'error',
@@ -99,7 +100,7 @@ export function LayoutClient({ children }: { children: React.ReactNode }) {
         errorHandler(e.error);
       }
     },
-    undefined
+    undefined,
   );
 
   const logoFilename = useBreakpointValue({
@@ -134,6 +135,7 @@ export function LayoutClient({ children }: { children: React.ReactNode }) {
     >
       <NavigationProvider>
         <Toaster />
+        <MediaExportActivity />
         <PageViewTracker />
         <PrivacyWarningModal />
         <InteractionRequiredModal />

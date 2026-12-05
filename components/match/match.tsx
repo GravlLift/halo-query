@@ -40,6 +40,7 @@ import GameVariantCategoryDisplay from '../game-variant-category-display/game-va
 import { useLeaderboard } from '../leaderboard-provider/leaderboard-context';
 import { Loading } from '../loading';
 import { useNavigationController } from '../navigation-context';
+import { MediaExportActivity } from '../replay/media/media-export-activity';
 import Replay from '../replay/replay';
 import RoleGraph from '../role-graph';
 import { Tooltip } from '../ui/tooltip';
@@ -282,6 +283,7 @@ export default function Match({ matchId, filters }: MatchProps) {
                             navigationSignal={navigationSignal}
                           />
                         </Dialog.Body>
+                        <MediaExportActivity />
                       </Dialog.Content>
                     </Dialog.Positioner>
                   </Portal>

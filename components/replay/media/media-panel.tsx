@@ -9,10 +9,8 @@ import {
   HStack,
   IconButton,
   Portal,
-  Progress,
   Select,
   Slider,
-  Text,
 } from '@chakra-ui/react';
 import { ProgressiveMatch } from '@gravllift/halo-helpers';
 import { Download, Volume2, Volume1, VolumeX } from 'lucide-react';
@@ -32,6 +30,8 @@ import {
 } from './media-bundle';
 import { toaster } from '../../ui/toaster';
 import { prepareMediaForExport } from './media-trim';
+import { DateTime } from 'luxon';
+import { mediaExportStore } from './media-export-store';
 
 interface Item {
   id: number;
@@ -68,6 +68,7 @@ export function MediaPanel({
   const [volume, setVolume] = useState(1);
   const unmutedVolume = useRef(1);
   const [adding, setAdding] = useState(false);
+  const [droppedFiles, setDroppedFiles] = useState<File[]>();
   const [exporting, setExporting] = useState(false);
   const exportKey = JSON.stringify({
     matchId: match.MatchId,
@@ -96,16 +97,6 @@ export function MediaPanel({
       exportCache.current = undefined;
     };
   }, []);
-  const [exportProgress, setExportProgress] = useState<MediaExportProgress>({
-    completedBytes: 0,
-    totalBytes: 0,
-    finalizing: false,
-  });
-  const [trimProgress, setTrimProgress] = useState<{
-    completed: number;
-    total: number;
-  }>();
-
   const createItem = (source: MediaSource, offsetSec?: number): Item => {
     const id = nextId.current++;
     return {
@@ -127,7 +118,7 @@ export function MediaPanel({
   const exportConfiguration = async () => {
     if (exporting) return;
     setExporting(true);
-    setExportProgress({ completedBytes: 0, totalBytes: 0, finalizing: false });
+    const jobId = mediaExportStore.start(`${match.MatchId}.zip`);
     let lastProgressAt = 0;
     let url: string | undefined;
     let destination: WritableStream<Uint8Array> | undefined;
@@ -159,10 +150,22 @@ export function MediaPanel({
           now - lastProgressAt >= 100
         ) {
           lastProgressAt = now;
-          setExportProgress(progress);
+          mediaExportStore.update(jobId, {
+            stage: progress.finalizing ? 'finalizing' : 'exporting',
+            completed: progress.completedBytes,
+            total: progress.totalBytes,
+          });
         }
       };
-      const filename = `halo-query-media-${match.MatchId}.zip`;
+      const filename = `${DateTime.fromISO(match.MatchInfo.StartTime).toFormat(
+        'yyyy-LL-dd HH:mm',
+      )} - ${
+        'PublicName' in match.MatchInfo.UgcGameVariant &&
+        'PublicName' in match.MatchInfo.MapVariant
+          ? `${match.MatchInfo.UgcGameVariant.PublicName} - ${match.MatchInfo.MapVariant.PublicName}`
+          : match.MatchId
+      }.zip`;
+      mediaExportStore.update(jobId, { filename });
       const browser: Window & {
         showSaveFilePicker?: (options: {
           suggestedName: string;
@@ -211,6 +214,11 @@ export function MediaPanel({
       if (!exportCache.current && itemProps.matchDurationMs > 0) {
         const warnings: string[] = [];
         let lastTrimProgressAt = 0;
+        mediaExportStore.update(jobId, {
+          stage: 'trimming',
+          completed: 0,
+          total: 0,
+        });
         const prepared = await prepareMediaForExport(
           configuration,
           preparedSources,
@@ -223,7 +231,11 @@ export function MediaPanel({
               now - lastTrimProgressAt >= 100
             ) {
               lastTrimProgressAt = now;
-              setTrimProgress({ completed, total });
+              mediaExportStore.update(jobId, {
+                stage: 'trimming',
+                completed,
+                total,
+              });
             }
           },
           (warning) => warnings.push(warning),
@@ -231,7 +243,7 @@ export function MediaPanel({
         preparedConfiguration = prepared.configuration;
         preparedSources = prepared.sources;
         disposePrepared = prepared.dispose;
-        setTrimProgress(undefined);
+        if (warnings.length > 0) mediaExportStore.update(jobId, { warnings });
         if (warnings.length > 0)
           toaster.create({
             type: 'warning',
@@ -242,6 +254,11 @@ export function MediaPanel({
           });
       }
       if (destination) {
+        mediaExportStore.update(jobId, {
+          stage: 'exporting',
+          completed: 0,
+          total: 0,
+        });
         await streamMediaBundle(
           preparedConfiguration,
           preparedSources,
@@ -249,6 +266,7 @@ export function MediaPanel({
           onProgress,
         );
         await destination.close();
+        mediaExportStore.update(jobId, { stage: 'complete', detail: 'Saved' });
         if (
           savedHandle &&
           mounted.current &&
@@ -275,6 +293,11 @@ export function MediaPanel({
           ? exportCache.current.blob
           : undefined;
       if (!blob) {
+        mediaExportStore.update(jobId, {
+          stage: 'exporting',
+          completed: 0,
+          total: 0,
+        });
         blob = await createMediaBundle(
           preparedConfiguration,
           preparedSources,
@@ -290,14 +313,24 @@ export function MediaPanel({
       document.body.appendChild(link);
       link.click();
       link.remove();
+      mediaExportStore.update(jobId, {
+        stage: 'complete',
+        detail: 'Download started',
+      });
     } catch (error: unknown) {
       if (destination) await destination.abort(error).catch(() => undefined);
       if (
         selectingDestination &&
         error instanceof Error &&
         error.name === 'AbortError'
-      )
+      ) {
+        mediaExportStore.update(jobId, { stage: 'cancelled' });
         return;
+      }
+      mediaExportStore.update(jobId, {
+        stage: 'failed',
+        error: error instanceof Error ? error.message : String(error),
+      });
       toaster.create({
         type: 'error',
         title: 'Media export failed',
@@ -307,7 +340,6 @@ export function MediaPanel({
       });
     } finally {
       await disposePrepared?.();
-      setTrimProgress(undefined);
       setExporting(false);
       if (url) {
         const downloadUrl = url;
@@ -401,53 +433,16 @@ export function MediaPanel({
               {aligning ? 'Done aligning' : 'Manual Alignment'}
             </Button>
             <Flex flex={1} />
-            {exporting ? (
-              <Progress.Root
-                aria-label="Media export progress"
-                value={
-                  trimProgress
-                    ? (trimProgress.completed / trimProgress.total) * 100
-                    : exportProgress.totalBytes > 0
-                      ? (exportProgress.completedBytes /
-                          exportProgress.totalBytes) *
-                        100
-                      : 0
-                }
-                size="sm"
-                w="180px"
-                minW={0}
-                flexShrink={1}
-              >
-                <HStack justify="space-between" fontSize="xs">
-                  <Progress.Label>
-                    {trimProgress
-                      ? 'Trimming'
-                      : exportProgress.finalizing
-                        ? 'Finalizing'
-                        : 'Exporting'}
-                  </Progress.Label>
-                  <Progress.ValueText />
-                </HStack>
-                <Progress.Track>
-                  <Progress.Range />
-                </Progress.Track>
-                {!trimProgress && (
-                  <Text fontSize="xs" color="fg.muted">
-                    {(exportProgress.completedBytes / 1024 ** 2).toFixed(1)} /{' '}
-                    {(exportProgress.totalBytes / 1024 ** 2).toFixed(1)} MB
-                  </Text>
-                )}
-              </Progress.Root>
-            ) : (
-              <IconButton
-                aria-label="Export media configuration"
-                title="Export media configuration"
-                disabled={items.some((item) => item.offsetSec === undefined)}
-                onClick={() => void exportConfiguration()}
-              >
-                <Download size={16} />
-              </IconButton>
-            )}
+            <IconButton
+              aria-label="Export media configuration"
+              title="Export media configuration"
+              disabled={
+                exporting || items.some((item) => item.offsetSec === undefined)
+              }
+              onClick={() => void exportConfiguration()}
+            >
+              <Download size={16} />
+            </IconButton>
           </>
         )}
         {items.length > 0 && (
@@ -535,7 +530,11 @@ export function MediaPanel({
       </HStack>
       <MediaSourceDialog
         open={adding}
-        onOpenChange={setAdding}
+        onOpenChange={(open) => {
+          setAdding(open);
+          if (!open) setDroppedFiles(undefined);
+        }}
+        initialFiles={droppedFiles}
         matchId={match.MatchId}
         files={items.flatMap(({ source }) =>
           source.kind === 'file' ? [source.file] : [],
@@ -621,7 +620,30 @@ export function MediaPanel({
           style={{ order: items.length }}
           aria-label="Add media"
           title="Add media or import a configuration"
-          onClick={() => setAdding(true)}
+          onClick={() => {
+            setDroppedFiles(undefined);
+            setAdding(true);
+          }}
+          onDragOver={(event) => {
+            if (
+              draggedId.current !== undefined ||
+              !Array.from(event.dataTransfer.types).includes('Files')
+            )
+              return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = 'copy';
+          }}
+          onDrop={(event) => {
+            if (
+              draggedId.current !== undefined ||
+              event.dataTransfer.files.length === 0
+            )
+              return;
+            event.preventDefault();
+            event.stopPropagation();
+            setDroppedFiles(Array.from(event.dataTransfer.files));
+            setAdding(true);
+          }}
         >
           Add Media
         </Button>

@@ -110,11 +110,20 @@ container. If all tracks cannot be preserved, export falls back to the original.
 ZIPs exported before this change still contain their previous media and must be
 re-exported to get the Firefox-compatible remux.
 
-Export is available once all media offsets initialize. The progress bar shows the
-trimming stage, ZIP creation and finalization; export failures appear as dismissible
-error toasts. Trimming uses temporary origin-private browser storage and may require
-substantial free space. ZIP entries are stored without compression. Large exports
-may take time and are subject to browser storage/memory limits.
+Export is available once all media offsets initialize. A collapsible control in the
+bottom-right shows trimming, ZIP creation, finalization, and the history of export
+requests until the page session ends, including across in-app navigation. For the
+browser download path, "Download started" means the archive was handed to the
+browser; the browser controls the download and reports its completion separately.
+Export failures also appear as dismissible error toasts. Trimming uses temporary
+origin-private browser storage and may require substantial free space. ZIP entries
+are stored without compression. Large exports may take time and are subject to
+browser storage/memory limits.
+
+Files in the ZIP's `media/` folder use their recording filenames (including the
+updated extension for remuxed media), so they can be extracted and opened directly.
+Names that collide are numbered, and unsafe filename characters are replaced. Older
+index-named ZIP exports remain importable.
 
 On browsers with `showSaveFilePicker` (such as Chrome and Edge), Export opens a
 save dialog and streams ZIP bytes directly to the chosen file as they are generated.
@@ -135,6 +144,8 @@ Open Add Media on the same match and drop or select the ZIP using the same uploa
 control as video and audio. Once every source is ready, the configuration is applied
 automatically and the modal closes, even in a new session with no recordings
 attached. Twitch VODs remain online references and are not downloaded into the bundle.
+Video, audio, and configuration files can also be dropped directly on the Add Media
+button; clicking the button still opens the media picker.
 
 Stored recordings are restored as ZIP-backed file slices without reading or copying
 their full contents. Import checks the manifest checksum, local headers, sizes,
