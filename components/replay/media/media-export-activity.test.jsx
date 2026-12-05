@@ -176,10 +176,16 @@ it('keeps progress and completed export history available after replay navigatio
     );
     await act(async () => MediaItem.mock.calls.at(-1)[0].onOffsetChange(2));
     await act(async () =>
+      container.querySelector('[aria-label="Collapse exports"]').click(),
+    );
+    expect(container.textContent).not.toContain('Exports');
+    await act(async () =>
       container
         .querySelector('[aria-label="Export media configuration"]')
         .click(),
     );
+    expect(container.textContent).toContain('Exports');
+    expect(container.querySelector('[aria-label="Collapse exports"]')).not.toBeNull();
     await act(async () =>
       report({ completedBytes: 1, totalBytes: 10, finalizing: false }),
     );

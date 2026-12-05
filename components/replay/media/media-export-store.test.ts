@@ -43,3 +43,20 @@ it('shares collapse state and only notifies when it changes', () => {
   expect(listener).toHaveBeenCalledTimes(2);
   unsubscribe();
 });
+
+it('reopens the activity when another export starts', () => {
+  const store = new MediaExportStore();
+  store.start('first.zip');
+  store.setExpanded(false);
+  const listener = jest.fn(() => {
+    expect(store.getExpandedSnapshot()).toBe(true);
+    expect(store.getSnapshot()[0].filename).toBe('second.zip');
+  });
+  store.subscribe(listener);
+
+  store.start('second.zip');
+
+  expect(listener).toHaveBeenCalledTimes(1);
+  expect(store.getExpandedSnapshot()).toBe(true);
+  expect(store.getSnapshot()).toHaveLength(2);
+});

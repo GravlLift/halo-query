@@ -175,7 +175,9 @@ export function LayoutClient({ children }: { children: React.ReactNode }) {
           </Flex>
         </Card.Root>
         <HeaderSizeContext.Provider value={headerHeight}>
-          <Box pt={`${headerHeight}px`}>{children}</Box>
+          <Box pt={`${headerHeight}px`} pb={16}>
+            {children}
+          </Box>
         </HeaderSizeContext.Provider>
       </NavigationProvider>
     </Suspense>

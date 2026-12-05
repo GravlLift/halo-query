@@ -40,6 +40,7 @@ export class MediaExportStore {
 
   start(filename: string) {
     const id = this.nextId++;
+    this.expanded = true;
     this.jobs = [
       { id, filename, stage: 'selecting', completed: 0, total: 0 },
       ...this.jobs,

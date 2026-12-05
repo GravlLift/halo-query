@@ -95,7 +95,7 @@ export default function Match({ matchId, filters }: MatchProps) {
       abortController.abort('Component unmounted');
       matchSubscription?.unsubscribe();
     };
-  }, [matchId, leaderboard]);
+  }, [matchId, leaderboard, haloCaches, navigationSignal]);
 
   useEffect(() => {
     document.title = match
@@ -145,7 +145,7 @@ export default function Match({ matchId, filters }: MatchProps) {
         p.gamertag?.toLowerCase() === matchFocusPlayer.toLowerCase(),
     );
     return player?.PlayerId;
-  }, [matchFocusPlayer]);
+  }, [matchFocusPlayer, match?.Players]);
   useEffect(() => {
     if (matchFocusPlayer) {
       focusPlayerPromise.resolve(matchFocusPlayer);
@@ -429,7 +429,7 @@ export default function Match({ matchId, filters }: MatchProps) {
           )}
         </Box>
       </Flex>
-      <Box px={4} pb="60px">
+      <Box px={4}>
         {match ? (
           <>
             {match.Players.some((p) => 'Skill' in p && p.Skill) ? (

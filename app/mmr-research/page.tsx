@@ -143,7 +143,7 @@ export default function MmrResearchPage() {
   ).length;
 
   return (
-    <Box maxW="1000px" mx="auto" px={{ base: 4, md: 6 }} py={8} width="100%">
+    <Box maxW="1000px" mx="auto" px={{ base: 4, md: 6 }} pt={8} width="100%">
       <Flex justify="space-between" align="center" gap={4} wrap="wrap" mb={6}>
         <Heading size="2xl">MMR Research</Heading>
         <Link
@@ -156,8 +156,8 @@ export default function MmrResearchPage() {
       </Flex>
       <Box mb={6}>
         <Text>
-          Press "o" while running the OpenSpartan mmr tool to open the folder
-          containing your match data.
+          Press &quot;o&quot; while running the OpenSpartan mmr tool to open the
+          folder containing your match data.
         </Text>
       </Box>
       <Box

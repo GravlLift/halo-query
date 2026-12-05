@@ -23,7 +23,7 @@ export default function Index() {
     }
   }, []);
   return (
-    <VStack py={2} gap={2} align="stretch">
+    <VStack pt={2} gap={2} align="stretch">
       {latest3ArticleIds.map((id) => {
         const ArticleComponent = postMap[id];
         return <ArticleComponent key={id} />;
