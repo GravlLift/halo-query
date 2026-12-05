@@ -30,7 +30,6 @@ export async function trimMediaFile(
     Mp4OutputFormat,
     MovOutputFormat,
     WebMOutputFormat,
-    MkvOutputFormat,
     Mp3OutputFormat,
     WavOutputFormat,
     OggOutputFormat,
@@ -47,7 +46,7 @@ export async function trimMediaFile(
         : extension === 'webm'
           ? new WebMOutputFormat()
           : extension === 'mkv'
-            ? new MkvOutputFormat()
+            ? new Mp4OutputFormat()
             : extension === 'mp3'
               ? new Mp3OutputFormat()
               : extension === 'wav'
@@ -101,7 +100,22 @@ export async function trimMediaFile(
       await output.cancel().catch(() => undefined);
       throw error;
     }
-    return { file: await finish(), offsetSec: offsetSec - start };
+    const result = await finish();
+    if (extension === 'mkv') {
+      const hasVideo = (await input.getVideoTracks()).length > 0;
+      return {
+        file: new File(
+          [result],
+          file.name.replace(/\.mkv$/i, hasVideo ? '.mp4' : '.m4a'),
+          {
+            type: hasVideo ? 'video/mp4' : 'audio/mp4',
+            lastModified: file.lastModified,
+          },
+        ),
+        offsetSec: offsetSec - start,
+      };
+    }
+    return { file: result, offsetSec: offsetSec - start };
   } finally {
     input.dispose();
   }

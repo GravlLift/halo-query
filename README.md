@@ -104,6 +104,11 @@ recordings that start late. If lossless trimming cannot preserve every track, th
 browser attempts re-encoding and reports it; if trimming fails or temporary browser
 storage is unavailable, the original recording is included and a warning is shown.
 Original media files are never modified. Twitch VODs remain online references.
+Trimmed MKV recordings are remuxed as MP4 (or M4A for audio-only files) to avoid
+Firefox playback freezes; filenames and MIME types in the bundle reflect the new
+container. If all tracks cannot be preserved, export falls back to the original.
+ZIPs exported before this change still contain their previous media and must be
+re-exported to get the Firefox-compatible remux.
 
 Export is available once all media offsets initialize. The progress bar shows the
 trimming stage, ZIP creation and finalization; export failures appear as dismissible

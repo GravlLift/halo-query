@@ -216,6 +216,176 @@ const ffmpegAvailable =
   },
 );
 
+(ffmpegAvailable ? it : it.skip)(
+  'remuxes trimmed H.264/AAC MKV as MP4 while preserving frame and audio timing',
+  async () => {
+    const generated = spawnSync(
+      'ffmpeg',
+      [
+        '-v',
+        'error',
+        '-f',
+        'lavfi',
+        '-i',
+        'testsrc2=size=128x72:rate=30:duration=8',
+        '-f',
+        'lavfi',
+        '-i',
+        'anoisesrc=color=white:amplitude=0.25:sample_rate=48000:duration=8:seed=123',
+        '-map',
+        '0:v:0',
+        '-map',
+        '1:a:0',
+        '-map',
+        '1:a:0',
+        '-map',
+        '1:a:0',
+        '-map',
+        '1:a:0',
+        '-map',
+        '1:a:0',
+        '-c:v',
+        'libx264',
+        '-preset',
+        'fast',
+        '-bf',
+        '2',
+        '-g',
+        '60',
+        '-c:a',
+        'aac',
+        '-shortest',
+        '-f',
+        'matroska',
+        'pipe:1',
+      ],
+      { maxBuffer: 8 * 1024 * 1024 },
+    );
+    expect(generated.status).toBe(0);
+    const original = new File(
+      [new Uint8Array(generated.stdout)],
+      'recording.mkv',
+      { type: 'video/x-matroska', lastModified: 123 },
+    );
+    const target = new BufferTarget();
+    const trimmed = await trimMediaFile(
+      original,
+      3.2,
+      3000,
+      target,
+      async () => {
+        if (!target.buffer) throw new Error('Missing output');
+        return new File([target.buffer], original.name, {
+          type: original.type,
+          lastModified: original.lastModified,
+        });
+      },
+    );
+    expect(trimmed).toBeDefined();
+    if (!trimmed) throw new Error('Missing trimmed file');
+    expect(trimmed.file.name).toBe('recording.mp4');
+    expect(trimmed.file.type).toBe('video/mp4');
+    expect(trimmed.file.lastModified).toBe(123);
+    expect(trimmed.file.size).toBeLessThan(original.size);
+    const { Input, ALL_FORMATS, BlobSource } = await import('mediabunny');
+    const imported = new Input({
+      formats: ALL_FORMATS,
+      source: new BlobSource(trimmed.file),
+    });
+    try {
+      expect(await imported.getVideoTracks()).toHaveLength(1);
+      expect(await imported.getAudioTracks()).toHaveLength(5);
+    } finally {
+      imported.dispose();
+    }
+    const probe = async (
+      file: File,
+      time: number,
+      stream: string,
+      format: string,
+    ) =>
+      spawnSync(
+        'ffmpeg',
+        [
+          '-v',
+          'error',
+          '-i',
+          'pipe:0',
+          '-ss',
+          String(time),
+          '-map',
+          stream,
+          ...(format === 'framemd5' ? ['-frames:v', '1'] : ['-t', '0.1']),
+          '-f',
+          format,
+          'pipe:1',
+        ],
+        {
+          input: Buffer.from(await file.arrayBuffer()),
+          maxBuffer: 8 * 1024 * 1024,
+        },
+      );
+    const hash = (output: Buffer) =>
+      output.toString().trim().split('\n').at(-1)?.split(',').at(-1)?.trim();
+    const sourceFrame = await probe(original, 3.2, '0:v:0', 'framemd5');
+    const trimmedFrame = await probe(
+      trimmed.file,
+      trimmed.offsetSec,
+      '0:v:0',
+      'framemd5',
+    );
+    expect(sourceFrame.status).toBe(0);
+    expect(trimmedFrame.status).toBe(0);
+    expect(hash(trimmedFrame.stdout)).toEqual(hash(sourceFrame.stdout));
+    const sourceAudio = await probe(original, 3.2, '0:a:0', 's16le');
+    const trimmedAudio = await probe(
+      trimmed.file,
+      trimmed.offsetSec,
+      '0:a:0',
+      's16le',
+    );
+    expect(sourceAudio.status).toBe(0);
+    expect(trimmedAudio.status).toBe(0);
+    expect(trimmedAudio.stdout.length).toBe(sourceAudio.stdout.length);
+    let best = { shift: 0, error: Infinity };
+    for (let shift = -1500; shift <= 1500; shift++) {
+      let error = 0;
+      for (let sample = 1500; sample < 3300; sample += 4)
+        error += Math.abs(
+          sourceAudio.stdout.readInt16LE(sample * 2) -
+            trimmedAudio.stdout.readInt16LE((sample + shift) * 2),
+        );
+      if (error < best.error) best = { shift, error };
+    }
+    expect(Math.abs(best.shift)).toBeLessThanOrEqual(48);
+    expect(best.error / 450).toBeLessThan(2);
+    const source: MediaSource = { kind: 'file', file: trimmed.file };
+    const configuration: MediaConfiguration = {
+      version: 1,
+      matchId: 'match',
+      volume: 1,
+      items: [
+        {
+          source: saveMediaSource(source),
+          offsetSec: trimmed.offsetSec,
+          audible: true,
+        },
+      ],
+    };
+    const importedBundle = await readMediaBundle(
+      await createMediaBundle(configuration, [source]),
+      'match',
+    );
+    const importedSource = importedBundle.sources[0];
+    if (importedSource.kind !== 'file') throw new Error('Missing recording');
+    expect(importedSource.file.name).toBe('recording.mp4');
+    expect(importedSource.file.type).toBe('video/mp4');
+    expect(importedBundle.configuration.items[0].offsetSec).toBe(
+      trimmed.offsetSec,
+    );
+  },
+);
+
 it('prepares trimmed recordings, preserves unsupported sources and cleans temporary files', async () => {
   const files = new Map<string, Uint8Array<ArrayBuffer>>();
   const root = {
