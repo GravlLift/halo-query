@@ -359,7 +359,11 @@ export async function decodeFilmData(
   const flights = records.flights;
   await stage('Reading objectives...');
 
-  const metersToFilm = normalizedPerMeter(mapId) ?? 0;
+  const metersToFilm =
+    normalizedPerMeter(mapId) ??
+    (data.coordinates?.scale_y
+      ? 1 / Math.abs(data.coordinates.scale_y) / 32768
+      : 0);
   const scan =
     category === GameVariantCategory.MultiplayerCtf ||
     category === GameVariantCategory.MultiplayerOddball

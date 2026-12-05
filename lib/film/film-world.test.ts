@@ -378,6 +378,34 @@ describe('canonical world objects', () => {
     );
   });
 
+  it('shows snapshot-only camo until its recorded removal without stale duplicates', () => {
+    const point = { x: -0.4 * 32768, y: 0.3 * 32768, z: null };
+    const camo = { tag: tagId(0xe7be9f5c), position: point, from: 1200 };
+    const tracks = projectWorldObjects(
+      {
+        players: base.players,
+        coordinates: {
+          source: 'LevelBox',
+          scale_x: 1,
+          scale_y: 1,
+          offset_x: 0,
+          offset_y: 0,
+          spawn_fit: null,
+        },
+        worldObjects: [{ ...camo, removed: 2400 }],
+        camoPickups: [{ ...camo, removed: 2094 }],
+        groundWeapons: [],
+        vehicles: [],
+        rides: [],
+      },
+      positions,
+    );
+    assert.equal(worldObjectsAt(tracks, 19999).length, 0);
+    assert.equal(worldObjectsAt(tracks, 20000)[0].label, 'Active Camo');
+    assert.equal(worldObjectsAt(tracks, 34899).length, 1);
+    assert.equal(worldObjectsAt(tracks, 34900).length, 0);
+  });
+
   it('projects timed weapons, equipment, grenades and unknown props without duplicating flags', () => {
     const point = { x: -0.4 * 32768, y: 0.3 * 32768, z: null };
     const tracks = projectWorldObjects(

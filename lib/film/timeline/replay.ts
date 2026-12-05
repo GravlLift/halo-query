@@ -60,6 +60,7 @@ export interface ReplayPoint {
   /** Fractions; shield above 1 is overshield. Undefined until first seen. */
   health?: number;
   shield?: number;
+  camouflaged?: boolean;
 }
 
 export interface ReplayGrave {
@@ -100,6 +101,8 @@ interface LifeSamples {
   pitches: (number | undefined)[];
   healths: (number | undefined)[];
   shields: (number | undefined)[];
+  camouflage: (boolean | undefined)[];
+  camoTimeline?: { timeMs: number; active: boolean }[];
 }
 
 interface TimedPoint {
@@ -569,6 +572,10 @@ export function createReplay(
         pitches: holdLast(samples.map((s) => s.aimPitchDeg)),
         healths: holdLast(samples.map((s) => s.health)),
         shields: holdLast(samples.map((s) => s.shield)),
+        camouflage: holdLast(samples.map((s) => s.camouflaged)),
+        camoTimeline: track.camoTimeline?.filter(
+          (event) => event.timeMs >= life.startMs && event.timeMs <= life.endMs,
+        ),
       });
       for (const s of samples) {
         bounds.minX = Math.min(bounds.minX, s.normalized[0]);
@@ -621,6 +628,10 @@ export function createReplay(
       aimPitchDeg: life.pitches[prev],
       health: life.healths[prev],
       shield: life.shields[prev],
+      camouflaged: life.camoTimeline
+        ? (life.camoTimeline[upperBound(life.camoTimeline, timeMs) - 1]
+            ?.active ?? false)
+        : life.camouflage[prev],
     };
   }
 

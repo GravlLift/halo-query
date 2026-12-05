@@ -50,6 +50,7 @@ export function projectWorldObjects(
   data: Pick<
     FilmData,
     | 'worldObjects'
+    | 'camoPickups'
     | 'groundWeapons'
     | 'vehicles'
     | 'rides'
@@ -68,6 +69,7 @@ export function projectWorldObjects(
   for (const [source, objects] of [
     ['world', data.worldObjects],
     ['ground', data.groundWeapons],
+    ['camo', data.camoPickups ?? []],
   ] satisfies [string, FilmData['worldObjects']][]) {
     for (const [index, value] of objects.entries()) {
       const tag = tagNumber(field(value, 'tag'));
@@ -78,6 +80,9 @@ export function projectWorldObjects(
         tag === undefined ||
         from === undefined ||
         !point ||
+        (source === 'world' &&
+          data.camoPickups !== undefined &&
+          tag === 0xe7be9f5c) ||
         objectiveTags.has(tag) ||
         vehicleTags.has(tag)
       )

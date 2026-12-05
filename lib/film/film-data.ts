@@ -66,12 +66,68 @@ export function projectFilmData(data: FilmData): {
       ];
     }),
   }));
+  const camoByPlayer = new Map<number, number[]>();
+  for (const timed of data.events) {
+    const action = eventOfType(field(timed, 'event'), 'action');
+    const player = number(field(action, 'player'));
+    const tick = number(field(timed, 'tick'));
+    if (
+      field(action, 'kind') !== 'camo' ||
+      player === undefined ||
+      tick === undefined
+    )
+      continue;
+    const events = camoByPlayer.get(player) ?? [];
+    events.push(tick);
+    camoByPlayer.set(player, events);
+  }
+  for (const events of camoByPlayer.values())
+    events.sort((left, right) => left - right);
   const tracks = data.lives.flatMap((life, index) => {
     if (life.samples.length === 0) return [];
+    const start = life.samples[0].tick;
+    const camo = (
+      life.player === null ? [] : (camoByPlayer.get(life.player) ?? [])
+    ).filter((tick) => tick >= start);
+    const camoEnds = [...(life.camo_ends ?? [])].sort(
+      (left, right) => left - right,
+    );
+    let camoIndex = 0;
+    let camoEndIndex = 0;
+    let camouflaged = false;
+    const camoTimeline = [
+      ...camo.map((tick) => ({ timeMs: milliseconds(tick), active: true })),
+      ...camoEnds.map((tick) => ({
+        timeMs: milliseconds(tick),
+        active: false,
+      })),
+    ].sort(
+      (left, right) =>
+        left.timeMs - right.timeMs ||
+        Number(right.active) - Number(left.active),
+    );
     return [
       {
         slot: slotForLife(life, index),
+        camoTimeline,
         samples: life.samples.map((sample) => {
+          while (
+            Math.min(
+              camo[camoIndex] ?? Infinity,
+              camoEnds[camoEndIndex] ?? Infinity,
+            ) <= sample.tick
+          ) {
+            if (
+              (camo[camoIndex] ?? Infinity) <=
+              (camoEnds[camoEndIndex] ?? Infinity)
+            ) {
+              camouflaged = true;
+              camoIndex++;
+            } else {
+              camouflaged = false;
+              camoEndIndex++;
+            }
+          }
           const z = sample.raw_z !== undefined ? sample.raw_z / 32768 : 0;
           const normalized: [number, number, number] = [
             sample.raw[0] / 32768,
@@ -99,6 +155,7 @@ export function projectFilmData(data: FilmData): {
               sample.pitch == null ? undefined : (sample.pitch * 180) / Math.PI,
             health: sample.health ?? undefined,
             shield: sample.shield ?? undefined,
+            camouflaged,
           };
         }),
       },
@@ -300,7 +357,11 @@ export function projectFilmData(data: FilmData): {
   }
   const coordinates = data.coordinates;
   if (coordinates && coordinates.scale_x !== 0 && coordinates.scale_y !== 0) {
-    for (const flight of data.grenadeFlights) {
+    const shroudFlights = (data.projectileFlights ?? []).filter(
+      (flight) => tagNumber(flight.projectile) === 0x2e22ae6e,
+    );
+    for (const flight of [...data.grenadeFlights, ...shroudFlights]) {
+      const lingers = 'projectile' in flight;
       const points = flight.path.map(({ tick, position }) => ({
         timeMs: milliseconds(tick),
         x: (position.y - coordinates.offset_y) / coordinates.scale_y / 32768,
@@ -314,12 +375,12 @@ export function projectFilmData(data: FilmData): {
           (player) => player.id === flight.player,
         ),
         points,
-        explodes: true,
-        lingers: false,
+        explodes: !lingers,
+        lingers,
         detonation: {
           ...end,
-          timeMs: milliseconds(flight.end),
-          fromFilm: flight.deleted,
+          timeMs: lingers ? end.timeMs : milliseconds(flight.end),
+          fromFilm: !lingers && flight.deleted,
         },
       });
     }

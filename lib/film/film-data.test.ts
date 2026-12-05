@@ -12,6 +12,7 @@ import {
   type FilmManifest,
 } from './load-film';
 import { projectFilmData } from './film-data';
+import { createReplay } from './timeline/replay';
 
 const match: FilmMatchStats = {
   MatchInfo: { MapVariant: { AssetId: '' }, GameVariantCategory: -1 },
@@ -85,6 +86,143 @@ function sampleData(): FilmData {
 }
 
 describe('FilmData replay boundary', () => {
+  it('uses recorded camouflage ends instead of a fixed duration', () => {
+    const data = sampleData();
+    const sample = data.lives[0].samples[0];
+    data.lives[0].samples = [
+      0, 60, 120, 1859, 1860, 2759, 2760, 3600, 4200, 4800,
+    ].map((tick) => ({
+      ...sample,
+      tick,
+    }));
+    data.lives[0].camo_ends = [2760, 4200];
+    data.events = [
+      { tick: 60, event: { type: 'action', player: 7, kind: 'camo' } },
+      { tick: 3600, event: { type: 'action', player: 7, kind: 'camo' } },
+    ];
+    const { positions } = projectFilmData(data);
+    assert.ok(positions);
+    const replay = createReplay(positions);
+    assert.equal(replay.at(0)[0].camouflaged, false);
+    assert.equal(replay.at(1000)[0].camouflaged, true);
+    assert.equal(replay.at((1859 * 1000) / 60)[0].camouflaged, true);
+    assert.equal(replay.at(31000)[0].camouflaged, true);
+    assert.equal(replay.at((2759 * 1000) / 60)[0].camouflaged, true);
+    assert.equal(replay.at(46000)[0].camouflaged, false);
+    assert.equal(replay.at(60000)[0].camouflaged, true);
+    assert.equal(replay.at(70000)[0].camouflaged, false);
+    assert.equal(replay.at(80000)[0].shield, 0.5);
+  });
+
+  it('does not carry camouflage across lives or between players', () => {
+    const data = sampleData();
+    const life = data.lives[0];
+    const sample = life.samples[0];
+    life.samples = [0, 60, 120].map((tick) => ({ ...sample, tick }));
+    data.lives.push({
+      ...life,
+      samples: [180, 240].map((tick) => ({ ...sample, tick })),
+    });
+    data.players.push({ ...data.players[0], id: 8 });
+    data.lives.push({
+      ...life,
+      player: 8,
+      samples: [0, 60, 120, 180, 240].map((tick) => ({ ...sample, tick })),
+    });
+    data.events = [
+      { tick: 60, event: { type: 'action', player: 7, kind: 'camo' } },
+    ];
+    const { positions } = projectFilmData(data);
+    assert.ok(positions);
+    const replay = createReplay(positions);
+    assert.equal(
+      replay.at(1000).find((point) => point.actor === 0)?.camouflaged,
+      true,
+    );
+    assert.equal(
+      replay.at(1000).find((point) => point.actor === 1)?.camouflaged,
+      false,
+    );
+    assert.equal(
+      replay.at(3000).find((point) => point.actor === 0)?.camouflaged,
+      false,
+    );
+  });
+  it('keeps an activation active when no end has been recorded', () => {
+    const data = sampleData();
+    const sample = data.lives[0].samples[0];
+    data.lives[0].samples = [0, 60, 120, 6000].map((tick) => ({
+      ...sample,
+      tick,
+    }));
+    data.lives[0].camo_ends = [30];
+    data.events = [
+      { tick: 60, event: { type: 'action', player: 7, kind: 'camo' } },
+    ];
+    const { positions } = projectFilmData(data);
+    assert.ok(positions);
+    assert.equal(createReplay(positions).at(100000)[0].camouflaged, true);
+  });
+  it('changes camouflage at the recorded ticks between position samples', () => {
+    const data = sampleData();
+    const sample = data.lives[0].samples[0];
+    data.lives[0].samples = [0, 600].map((tick) => ({ ...sample, tick }));
+    data.lives[0].camo_ends = [180];
+    data.events = [
+      { tick: 60, event: { type: 'action', player: 7, kind: 'camo' } },
+    ];
+    const { positions } = projectFilmData(data);
+    assert.ok(positions);
+    const replay = createReplay(positions);
+    assert.equal(replay.at(999)[0].camouflaged, false);
+    assert.equal(replay.at(1000)[0].camouflaged, true);
+    assert.equal(replay.at(2999)[0].camouflaged, true);
+    assert.equal(replay.at(3000)[0].camouflaged, false);
+  });
+  it('restores Shroud Screen circles from tagged projectile flights', async () => {
+    const data = sampleData();
+    data.coordinates = {
+      source: 'level_box',
+      scale_x: 0.01,
+      scale_y: 0.02,
+      offset_x: 0,
+      offset_y: 0,
+      spawn_fit: null,
+    };
+    const flight = {
+      player: 7,
+      path: [
+        { tick: 0, position: { x: 10, y: 20 } },
+        { tick: 60, position: { x: 12, y: 24 } },
+      ],
+      end: 480,
+      deleted: true,
+    };
+    data.grenadeFlights = [{ ...flight, grenade: 'frag' }];
+    data.projectileFlights = [
+      { ...flight, projectile: '2e22ae6e' },
+      { ...flight, projectile: 'deadbeef' },
+    ];
+
+    const { records } = projectFilmData(data);
+    assert.equal(records.flights.length, 2);
+    assert.equal(records.flights[0].lingers, false);
+    assert.equal(records.flights[0].explodes, true);
+    assert.equal(records.flights[1].lingers, true);
+    assert.equal(records.flights[1].explodes, false);
+    assert.equal(records.flights[1].detonation.timeMs, 1000);
+    assert.equal(records.flights[1].detonation.x, 24 / 0.02 / 32768);
+    assert.equal(records.flights[1].detonation.y, -12 / 0.01 / 32768);
+
+    const replay = createMatchReplay(
+      await decodeFilmData(data, match, undefined, undefined, false),
+    );
+    assert.equal(replay.projectiles[0].lingering, undefined);
+    assert.equal(replay.projectiles[1].actor, 0);
+    assert.equal(replay.projectiles[1].lingering?.untilMs, 8000);
+    assert.ok((replay.projectiles[1].lingering?.radius ?? 0) > 0);
+  });
+
   it('exposes recorded game-clock samples at replay times', async () => {
     const data = sampleData();
     data.scoreboard.match_clock = [
@@ -419,6 +557,53 @@ const wasmBytes = path.resolve(
   '../../public/wasm/libfilmshell_wasm_bg.wasm',
 );
 
+it('restores Shroud Screen deployments from a real WASM film', async (context) => {
+  const shroudFixture = path.resolve(
+    __dirname,
+    '../../../match-downloader/films/e4f0dcd3-629d-4ddc-b8cd-b16b4a22097f',
+  );
+  if (!existsSync(shroudFixture) || !existsSync(wasmBytes)) {
+    context.skip('Local Shroud Screen film and built WASM are required');
+    return;
+  }
+  const manifest: FilmManifest = JSON.parse(
+    readFileSync(path.join(shroudFixture, 'manifest.json'), 'utf8'),
+  );
+  const chunks = manifest.CustomData.Chunks.map((chunk) => ({
+    index: chunk.Index,
+    chunkType: chunk.ChunkType,
+    bytes: Uint8Array.from(
+      readFileSync(path.join(shroudFixture, `filmChunk${chunk.Index}`)),
+    ).buffer,
+  }));
+  const wasm = await import(pathToFileURL(wasmPath).href);
+  wasm.initSync({ module: readFileSync(wasmBytes) });
+  const data: FilmData = JSON.parse(wasm.parse_film(chunks));
+  const shrouds = (data.projectileFlights ?? []).filter(
+    (flight) => flight.projectile === '2e22ae6e',
+  );
+  assert.ok(
+    shrouds.length > 0,
+    `The film must contain tagged Shroud flights: ${JSON.stringify({
+      tags: data.projectileFlights?.map((flight) => flight.projectile),
+      grenades: data.grenadeFlights.length,
+    })}`,
+  );
+  const replay = createMatchReplay(
+    await decodeFilmData(data, match, undefined, undefined, false),
+  );
+  const circles = replay.projectiles.filter((flight) => flight.lingering);
+  assert.equal(circles.length, shrouds.length);
+  for (const circle of circles) {
+    assert.ok((circle.lingering?.radius ?? 0) > 0);
+    assert.equal(
+      circle.lingering?.untilMs,
+      circle.flight.detonation.timeMs + 7000,
+    );
+    assert.equal(circle.flight.explodes, false);
+  }
+});
+
 describe(
   'WASM film parser',
   { skip: !existsSync(fixture) || !existsSync(wasmBytes) },
@@ -437,6 +622,19 @@ describe(
       const wasm = await import(pathToFileURL(wasmPath).href);
       wasm.initSync({ module: readFileSync(wasmBytes) });
       const fromWasm: FilmData = JSON.parse(wasm.parse_film(chunks));
+      const camoLife = fromWasm.lives.find((life) => life.entity === 33);
+      assert.ok(camoLife?.camo_ends?.includes(14168));
+      const projected = projectFilmData(fromWasm).positions;
+      assert.ok(projected);
+      const camoActor = fromWasm.players.findIndex((player) => player.id === 1);
+      const camoReplay = createReplay(projected);
+      const pointAt = (tick: number) =>
+        camoReplay
+          .at((tick * 1000) / 60)
+          .find((point) => point.actor === camoActor);
+      assert.equal(pointAt(11470)?.camouflaged, true);
+      assert.equal(pointAt(13400)?.camouflaged, true);
+      assert.equal(pointAt(14170)?.camouflaged, false);
       assert.ok(
         fromWasm.lives.length > 0,
         `WASM returned ${fromWasm.players.length} players but no lives`,
