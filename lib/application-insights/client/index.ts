@@ -1,8 +1,12 @@
 import { ReactPlugin } from '@microsoft/applicationinsights-react-js';
 import { ApplicationInsights } from '@microsoft/applicationinsights-web';
 import { config } from '../config';
-import { TelemetryLevel, telemetryLevel } from '../telemetry-level';
-import { handleDependencyTelemetry } from './dependency-telemetry-handler';
+import {
+  successSampleRate,
+  TelemetryLevel,
+  telemetryLevel,
+} from '../telemetry-level';
+import { breadcrumbs } from './breadcrumbs';
 
 declare global {
   const WorkerGlobalScope: { new (): unknown } | undefined;
@@ -11,7 +15,7 @@ declare global {
 function safeEval(predicate: () => boolean): boolean {
   try {
     return predicate();
-  } catch (e) {
+  } catch {
     return false;
   }
 }
@@ -36,6 +40,7 @@ if (config.connectionString) {
     browserHistory = { ...defaultBrowserHistory };
   }
   const reactPlugin = new ReactPlugin();
+  const sampleSuccesses = Math.random() < successSampleRate;
   const _appInsights = new ApplicationInsights({
     config: {
       disableTelemetry:
@@ -56,12 +61,40 @@ if (config.connectionString) {
     },
   });
   _appInsights.addDependencyInitializer((envelope) => {
+    breadcrumbs.dependency(
+      envelope.item.name,
+      envelope.item.responseCode,
+      envelope.item.target,
+    );
+    if (!envelope.item.success) {
+      envelope.item.properties = {
+        ...envelope.item.properties,
+        breadcrumbs: breadcrumbs.snapshot(),
+      };
+    }
     switch (telemetryLevel) {
       case TelemetryLevel.None:
         return false;
       case TelemetryLevel.Local:
-        if (window.location.hostname !== 'localhost') {
+        if (!safeEval(() => window.location.hostname === 'localhost')) {
           return false;
+        }
+        break;
+      case TelemetryLevel.Sampled:
+        if (envelope.item.success && !sampleSuccesses) return false;
+        if (+envelope.item.responseCode === 404 && envelope.item.target) {
+          try {
+            const path = new URL(envelope.item.target).pathname;
+            if (
+              /\/matches\/[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}\/skill$/.test(
+                path,
+              ) ||
+              /\/playlist\/[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}\/csrs$/.test(
+                path,
+              )
+            )
+              return false;
+          } catch {}
         }
         break;
       case TelemetryLevel.FailuresOnly: {
@@ -83,7 +116,7 @@ if (config.connectionString) {
                 // 404s for skill data are expected
                 return false;
               }
-            } catch (e) {
+            } catch {
               // Invalid URLs should be processed as per usual
             }
           }
@@ -93,10 +126,30 @@ if (config.connectionString) {
     }
     return true;
   });
-  _appInsights.addDependencyInitializer((envelope) =>
-    handleDependencyTelemetry(envelope, _appInsights),
-  );
-
+  _appInsights.addTelemetryInitializer((item) => {
+    item.data = {
+      ...item.data,
+      'deployment.platform': config.platform,
+      'service.version': config.release,
+    };
+    if (telemetryLevel === TelemetryLevel.Sampled) {
+      item.data['telemetry.success_sample_rate'] = successSampleRate;
+    }
+    if (item.baseType === 'ExceptionData') {
+      item.data.breadcrumbs = breadcrumbs.snapshot();
+    } else if (
+      item.baseType === 'EventData' &&
+      typeof item.baseData?.name === 'string'
+    ) {
+      breadcrumbs.action(item.baseData.name);
+    }
+    if (
+      telemetryLevel === TelemetryLevel.Sampled &&
+      !sampleSuccesses &&
+      (item.baseType === 'PageviewData' || item.baseType === 'EventData')
+    )
+      return false;
+  });
   if (isWorkerProcess || typeof window !== 'undefined') {
     _appInsights.loadAppInsights();
   }

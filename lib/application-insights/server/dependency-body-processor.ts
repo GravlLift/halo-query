@@ -8,7 +8,7 @@ import {
 } from '@opentelemetry/api';
 import { HttpRequestCustomAttributeFunction } from '@opentelemetry/instrumentation-http';
 import { RequestHookFunction } from '@opentelemetry/instrumentation-undici';
-import { ReadableSpan, SpanProcessor } from '@opentelemetry/sdk-trace-base';
+import { ReadableSpan, SpanProcessor } from '@opentelemetry/sdk-trace';
 import { randomUUID } from 'crypto';
 import {
   ATTR_HTTP_REQUEST_HEADER,

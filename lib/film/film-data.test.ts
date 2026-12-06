@@ -192,8 +192,8 @@ describe('FilmData replay boundary', () => {
     const flight = {
       player: 7,
       path: [
-        { tick: 0, position: { x: 10, y: 20 } },
-        { tick: 60, position: { x: 12, y: 24 } },
+        { tick: 0, position: { x: 10, y: 20, z: null } },
+        { tick: 60, position: { x: 12, y: 24, z: null } },
       ],
       end: 480,
       deleted: true,

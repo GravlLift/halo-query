@@ -1,6 +1,8 @@
 import { ResolvablePromise } from '@gravllift/utilities';
-import { IDependencyInitializerDetails } from '@microsoft/applicationinsights-dependencies-js';
-import { ApplicationInsights } from '@microsoft/applicationinsights-web';
+import {
+  ApplicationInsights,
+  DependencyInitializerFunction,
+} from '@microsoft/applicationinsights-web';
 import ExpiryMap from 'expiry-map';
 import ExpirySet from 'expiry-set';
 import { Duration } from 'luxon';
@@ -30,7 +32,7 @@ installHttpRequestCapture((requestId, exchange) => {
 });
 
 export const handleDependencyTelemetry = (
-  envelope: IDependencyInitializerDetails,
+  envelope: Parameters<DependencyInitializerFunction>[0],
   telemetryClient: ApplicationInsights,
 ) => {
   let shouldSubmitTelemetry = true;

@@ -167,18 +167,65 @@ Use the provided `.env.template` in this repo as the source of truth. Copy it to
 
 Required/optional variables:
 
-| Variable                                            | Required                                                                             | Purpose                                                                                                                 |
-| --------------------------------------------------- | ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
-| `NEXT_PUBLIC_CLIENT_ID`                             | Yes                                                                                  | MSAL Public Client ID used for the Live login OIDC flow in the browser.                                                 |
-| `NEXT_PUBLIC_APPLICATIONINSIGHTS_CONNECTION_STRING` | Yes                                                                                  | Application Insights connection string used by both server and client telemetry.                                        |
+| Variable                                            | Required                                                                             | Purpose                                                                                                                             |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `NEXT_PUBLIC_CLIENT_ID`                             | Yes                                                                                  | MSAL Public Client ID used for the Live login OIDC flow in the browser.                                                             |
+| `NEXT_PUBLIC_APPLICATIONINSIGHTS_CONNECTION_STRING` | Yes                                                                                  | Application Insights connection string used by both server and client telemetry.                                                    |
+| `NEXT_PUBLIC_TELEMETRY_LEVEL`                       | Optional                                                                             | `0`: no dependencies/spans (default); `1`: local dependencies/spans; `2`: failures; `3`: all; `4`: sampled successes plus failures. |
+| `NEXT_PUBLIC_TELEMETRY_SUCCESS_SAMPLE_RATE`         | Optional                                                                             | Success sampling probability from `0` to `1`; defaults to `0.1` in level `4`.                                                       |
+| `NEXT_PUBLIC_TELEMETRY_PLATFORM`                    | Optional                                                                             | Build-time deployment label; inferred as `vercel` on Vercel, or set to `fly` in the Fly Docker build.                               |
+| `NEXT_PUBLIC_TELEMETRY_RELEASE`                     | Optional                                                                             | Build-time release label; inferred from `VERCEL_GIT_COMMIT_SHA` on Vercel.                                                          |
 | `UPSTASH_REDIS_REST_URL`                            |
 | Yes                                                 | Upstash Redis REST URL used for server-side caching (gamertags, user lookups, etc.). |
-| `UPSTASH_REDIS_REST_TOKEN`                          | Yes                                                                                  | Upstash Redis REST token paired with the URL above.                                                                     |
-| `AZURE_STORAGE_CONNECTION_STRING`                   | Optional                                                                             | Server-only Azure Blob connection for the XSTS blacklist and MMR research uploads. Required for research contributions. |
-| `AZURE_STORAGE_CONTAINER_NAME`                      | Optional                                                                             | Blob container name that holds `blacklist.json`.                                                                        |
-| `AZURE_MMR_STORAGE_CONTAINER_NAME`                  | Optional                                                                             | Separate research container; defaults to `mmr-research`.                                                                |
-| `TWITCH_CLIENT_ID`                                  | Optional                                                                             | Twitch app client ID used by `/api/twitch-video` to align replay Twitch VODs by broadcast time.                         |
-| `TWITCH_CLIENT_SECRET`                              | Optional                                                                             | Twitch app client secret paired with the ID above. Without both, Twitch VODs fall back to URL `t=` alignment.           |
+| `UPSTASH_REDIS_REST_TOKEN`                          | Yes                                                                                  | Upstash Redis REST token paired with the URL above.                                                                                 |
+| `AZURE_STORAGE_CONNECTION_STRING`                   | Optional                                                                             | Server-only Azure Blob connection for the XSTS blacklist and MMR research uploads. Required for research contributions.             |
+| `AZURE_STORAGE_CONTAINER_NAME`                      | Optional                                                                             | Blob container name that holds `blacklist.json`.                                                                                    |
+| `AZURE_MMR_STORAGE_CONTAINER_NAME`                  | Optional                                                                             | Separate research container; defaults to `mmr-research`.                                                                            |
+| `TWITCH_CLIENT_ID`                                  | Optional                                                                             | Twitch app client ID used by `/api/twitch-video` to align replay Twitch VODs by broadcast time.                                     |
+| `TWITCH_CLIENT_SECRET`                              | Optional                                                                             | Twitch app client secret paired with the ID above. Without both, Twitch VODs fall back to URL `t=` alignment.                       |
+
+### Telemetry and Hosting Comparisons
+
+For comparable Fly and Vercel deployments, set `NEXT_PUBLIC_TELEMETRY_LEVEL=4`
+and the same `NEXT_PUBLIC_TELEMETRY_SUCCESS_SAMPLE_RATE` on both builds. Next.js
+embeds public settings at build time; changing them requires a rebuild. The Fly
+Docker build defaults to level `4` and a `0.1` rate. The workflow accepts the
+optional GitHub Actions variable `HALO_QUERY_TELEMETRY_SUCCESS_SAMPLE_RATE`
+and records the Halo Query submodule commit as the release. Vercel derives its
+platform and release from its build environment unless explicitly overridden.
+The installed Application Insights Node SDK requires Node `22.23.4` or newer
+on the Node 22 release line; verify the runtime on each hosting provider when
+deploying. The parent repository documents its temporary HTTP instrumentation
+security override.
+
+Level `4` keeps unexpected failures and selects successful server spans by trace
+ID and successful browser dependencies, page views, and events by browser page
+session. Browser failures include up to 30 recent in-memory breadcrumbs, at most
+10 minutes old, containing only route categories, allowlisted action names,
+HTTP methods, status codes, and fixed dependency categories. The buffer does not survive a page reload or
+join across browser workers. HTTP bodies and headers are not captured by the
+application's dependency instrumentation. Other SDK fields and manually tracked
+events can still contain identifiers or error details; review them separately.
+The browser SDK also polls Microsoft's service-notification configuration by
+default; this is separate from application telemetry and remains enabled.
+
+Server success sampling is applied when spans end. An unsampled failed trace can
+therefore contain the failure without the successful spans that preceded it;
+browser breadcrumbs help but are not a full distributed trace. Sampling rates
+are recorded as attributes, not SDK sampling weights. Do not compare raw sampled
+request counts, error rates, or percentiles as population statistics. Use
+independent HTTP metrics or hosting metrics for counts and latency, and verify
+their availability and deployment labels on both hosts. Server metrics cover
+only traffic reaching that server; browser-direct and edge-rewritten traffic
+may not appear there. Server telemetry uses a cloud role named
+`halo-query-<platform>`; check that each host and release is labeled correctly
+before drawing conclusions. OpenTelemetry sampler environment variables override the
+SDK sampler and may discard failures before the processor sees them.
+
+Telemetry level filtering applies to dependency telemetry and server spans, not
+all browser page views, exceptions, custom events, or manual server events.
+Check Application Insights ingestion by telemetry type and apply a budget alert;
+a daily cap can discard data and invalidate a comparison.
 
 ### MMR Research Uploads
 

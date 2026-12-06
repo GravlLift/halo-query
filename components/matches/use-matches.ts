@@ -11,6 +11,7 @@ import { DateTime } from 'luxon';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Observable } from 'rxjs';
 import { appInsights } from '../../lib/application-insights/client';
+import { breadcrumbs } from '../../lib/application-insights/client/breadcrumbs';
 import { useHaloCaches } from '../../lib/contexts/halo-caches-context';
 import { getPlayerMatches } from '../../lib/match-query/player-matches';
 import { ColumnName, columns } from '../columns/base-columns';
@@ -36,7 +37,7 @@ export function filterUsesGamertags(jsonLogicTree: JsonLogicTree): boolean {
 }
 
 function visibleColumnsUsesGamertags(
-  visibleColumns: (typeof columns)[ColumnName][]
+  visibleColumns: (typeof columns)[ColumnName][],
 ): boolean {
   for (const column of visibleColumns) {
     if (
@@ -51,7 +52,7 @@ function visibleColumnsUsesGamertags(
 }
 
 export function getQueryStartDate(
-  logic: JsonLogicTree | undefined
+  logic: JsonLogicTree | undefined,
 ): DateTime | undefined {
   if (!logic) {
     return undefined;
@@ -71,7 +72,7 @@ export function getQueryStartDate(
   } else if (operator === 'or') {
     const values = get_values(logic);
     const startDates: DateTime[] = values.map((v: JsonLogicTree) =>
-      getQueryStartDate(v)
+      getQueryStartDate(v),
     );
     if (startDates.length === 0 || startDates.some((d) => d === undefined)) {
       return undefined;
@@ -97,7 +98,7 @@ export function getQueryStartDate(
   }
 }
 export function getQueryEndDate(
-  jsonLogicTree: JsonLogicTree | undefined
+  jsonLogicTree: JsonLogicTree | undefined,
 ): DateTime | undefined {
   if (!jsonLogicTree) {
     return undefined;
@@ -117,7 +118,7 @@ export function getQueryEndDate(
   } else if (operator === 'or') {
     const values = get_values(jsonLogicTree);
     const endDates: DateTime[] = values.map((v: JsonLogicTree) =>
-      getQueryEndDate(v)
+      getQueryEndDate(v),
     );
     if (endDates.length === 0 || endDates.some((d) => d === undefined)) {
       return undefined;
@@ -145,19 +146,19 @@ export function getQueryEndDate(
 
 export function createMatchFilter(
   jsonLogicTree: JsonLogicTree,
-  xuid: string
+  xuid: string,
 ): (m: PlayerMatchHistoryStatsSkill) => boolean {
   return (m) => {
     try {
       const player = m.MatchStats.Players.find((p) =>
-        compareXuids(p.xuid ?? '', xuid)
+        compareXuids(p.xuid ?? '', xuid),
       );
       if (!player) {
         return true;
       }
 
       const team = m.MatchStats.Teams.find(
-        (t) => t.TeamId === player.LastTeamId
+        (t) => t.TeamId === player.LastTeamId,
       );
 
       const computedMatch = Object.fromEntries(
@@ -176,7 +177,7 @@ export function createMatchFilter(
           } catch (e) {
             return [key, null];
           }
-        })
+        }),
       );
       return apply(jsonLogicTree, computedMatch);
     } catch (e) {
@@ -225,8 +226,9 @@ export function useMatchesQuery(contextGamerTags: string[]) {
       page: number,
       pageSize: number,
       jsonLogicTree: JsonLogicTree | undefined,
-      visibleColumns: (typeof columns)[ColumnName][]
+      visibleColumns: (typeof columns)[ColumnName][],
     ) => {
+      breadcrumbs.action('MatchesQueryStarted');
       const user = await haloCaches.usersCache.get(contextGamerTags[0]);
       currentControllerRef.current?.abort('Superseded by new query');
       const _abortController = new AbortController();
@@ -259,7 +261,7 @@ export function useMatchesQuery(contextGamerTags: string[]) {
             end: getQueryEndDate(jsonLogicTree),
           },
         },
-        haloCaches
+        haloCaches,
       );
       setLogger$(logger$);
       setLoading(true);
@@ -318,7 +320,7 @@ export function useMatchesQuery(contextGamerTags: string[]) {
         //appInsights.stopTrackEvent('MatchesQuery', properties);
       }
     },
-    [leaderboard, contextGamerTags]
+    [leaderboard, contextGamerTags],
   );
   return {
     matches,

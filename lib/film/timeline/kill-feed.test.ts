@@ -172,10 +172,10 @@ test('prefers confirmed pairs over closer highlights from simultaneous kills', (
       },
     ],
     [
-      { playerIndex: 0, xuid: 'first' },
-      { playerIndex: 1, xuid: 'second' },
-      { playerIndex: 2, xuid: 'first-victim' },
-      { playerIndex: 3, xuid: 'second-victim' },
+      { playerIndex: 0, xuid: 'first', gamertag: 'first' },
+      { playerIndex: 1, xuid: 'second', gamertag: 'second' },
+      { playerIndex: 2, xuid: 'first-victim', gamertag: 'first-victim' },
+      { playerIndex: 3, xuid: 'second-victim', gamertag: 'second-victim' },
     ],
   );
   assert.deepEqual(

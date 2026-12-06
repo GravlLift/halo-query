@@ -244,8 +244,11 @@ export function projectOddballTimeline(
     if (tagNumber(field(object, 'tag')) !== SKULL_IDENTITY) continue;
     const from = number(field(object, 'from'));
     const until = number(field(object, 'removed'));
-    const point = worldPoint(field(object, 'position'));
-    if (from !== undefined && point)
+    const path = field(object, 'path');
+    const point = Array.isArray(path)
+      ? undefined
+      : worldPoint(field(object, 'position'));
+    if (from !== undefined && (point || Array.isArray(path)))
       actions.push({
         timeMs: (from * 1000) / 60,
         rank: 2,
@@ -253,6 +256,27 @@ export function projectOddballTimeline(
         point,
         ground,
       });
+    if (Array.isArray(path)) {
+      for (const sample of path) {
+        const tick = number(field(sample, 'tick'));
+        const point = worldPoint(field(sample, 'position'));
+        if (
+          tick === undefined ||
+          from === undefined ||
+          tick < from ||
+          (until !== undefined && tick >= until) ||
+          !point
+        )
+          continue;
+        actions.push({
+          timeMs: (tick * 1000) / 60,
+          rank: 2,
+          state: 'ground',
+          point,
+          ground,
+        });
+      }
+    }
     if (until !== undefined)
       actions.push({
         timeMs: (until * 1000) / 60,
@@ -344,14 +368,18 @@ export function projectOddballTimeline(
             y: point.y,
           }
         : { timeMs: action.timeMs, kind: 'skull', state: 'hidden' };
-    } else if (action.state === 'ground' && action.point) {
+    } else if (action.state === 'ground') {
+      const point =
+        action.point ??
+        (carrier !== undefined ? pointAt(carrier, action.timeMs) : undefined);
+      if (!point) continue;
       carrier = undefined;
       ground = action.ground;
       event = {
         timeMs: action.timeMs,
         kind: 'skull',
         state: 'dropped',
-        ...action.point,
+        ...point,
       };
     } else if (action.state === 'hidden') {
       if (ground !== action.ground) continue;

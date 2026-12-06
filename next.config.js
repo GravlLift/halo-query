@@ -6,6 +6,15 @@ const path = require('path');
 const nextConfig = {
   productionBrowserSourceMaps: true,
   output: 'standalone',
+  env: {
+    NEXT_PUBLIC_TELEMETRY_PLATFORM:
+      process.env.NEXT_PUBLIC_TELEMETRY_PLATFORM ||
+      (process.env.VERCEL ? 'vercel' : 'unknown'),
+    NEXT_PUBLIC_TELEMETRY_RELEASE:
+      process.env.NEXT_PUBLIC_TELEMETRY_RELEASE ||
+      process.env.VERCEL_GIT_COMMIT_SHA ||
+      'unknown',
+  },
   transpilePackages: [
     '@gravllift/utilities',
     '@gravllift/halo-helpers',

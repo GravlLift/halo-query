@@ -27,6 +27,7 @@ import { Toaster } from '../components/ui/toaster';
 import { MediaExportActivity } from '../components/replay/media/media-export-activity';
 import { VerticalCenter } from '../components/vertical-center';
 import { appInsights } from '../lib/application-insights/client';
+import { breadcrumbs } from '../lib/application-insights/client/breadcrumbs';
 import '../lib/client-polyfills';
 import { isAbortError } from '@gravllift/utilities';
 import { isUnloading } from '../lib/unload';
@@ -51,6 +52,7 @@ const PageViewTracker = () => {
   const searchParams = useSearchParams();
 
   useEffect(() => {
+    breadcrumbs.route(pathname);
     appInsights.trackPageView();
     NProgress.done();
   }, [pathname, router, searchParams]);

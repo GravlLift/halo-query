@@ -1,15 +1,7 @@
 import { useAzureMonitor } from '@azure/monitor-opentelemetry';
 import { registerInstrumentations } from '@opentelemetry/instrumentation';
-import {
-  HttpInstrumentationConfig,
-  HttpRequestCustomAttributeFunction,
-} from '@opentelemetry/instrumentation-http';
-import {
-  RequestHookFunction,
-  UndiciInstrumentation,
-} from '@opentelemetry/instrumentation-undici';
+import { UndiciInstrumentation } from '@opentelemetry/instrumentation-undici';
 import * as appInsights from 'applicationinsights';
-import { DependencyBodyProcessor } from './dependency-body-processor';
 import { TelemetryLevelProcessor } from './telemetry-level-processor';
 import { config } from '../config';
 
@@ -18,55 +10,45 @@ const globalKey = '__azureMonitorInitialized__';
 const g = globalThis as unknown as Record<string, unknown>;
 
 if (config.connectionString && !g[globalKey]) {
-  const dependencyBodyProcessor = new DependencyBodyProcessor();
-  const hooks = {
-    request: {
-      undici: [dependencyBodyProcessor.requestHook] as RequestHookFunction[],
-      http: [
-        dependencyBodyProcessor.requestHook,
-      ] as HttpRequestCustomAttributeFunction[],
-    },
-  };
+  const resourceAttributes = [
+    process.env.OTEL_RESOURCE_ATTRIBUTES,
+    `service.name=${encodeURIComponent(`halo-query-${config.platform}`)}`,
+    `deployment.platform=${encodeURIComponent(config.platform)}`,
+    `service.version=${encodeURIComponent(config.release)}`,
+  ]
+    .filter(Boolean)
+    .join(',');
+  process.env.OTEL_RESOURCE_ATTRIBUTES = resourceAttributes;
 
   // eslint-disable-next-line react-hooks/rules-of-hooks
   useAzureMonitor({
     azureMonitorExporterOptions: {
       connectionString: config.connectionString,
     },
-    spanProcessors: [new TelemetryLevelProcessor(), dependencyBodyProcessor],
+    tracesPerSecond: 0,
+    samplingRatio: 1,
+    spanProcessors: [new TelemetryLevelProcessor()],
     instrumentationOptions: {
-      http: {
-        enabled: true,
-        requestHook(span, request) {
-          for (const hook of hooks.request.http) {
-            hook(span, request);
-          }
-        },
-      } as HttpInstrumentationConfig,
+      http: { enabled: true },
       azureSdk: { enabled: true },
     },
     enableLiveMetrics: true,
+    enableStandardMetrics: true,
   });
 
   registerInstrumentations({
-    instrumentations: [
-      new UndiciInstrumentation({
-        requestHook(span, request) {
-          for (const hook of hooks.request.undici) {
-            hook(span, request);
-          }
-        },
-      }),
-    ],
+    instrumentations: [new UndiciInstrumentation()],
   });
 
-  // Provide a minimal Application Insights client for manual tracking without enabling auto-collection
-  // Avoid appInsights.setup()/start() to prevent duplicate auto-instrumentation; use a direct TelemetryClient instead.
-  const client = new appInsights.TelemetryClient();
+  const client = new appInsights.TelemetryClient(config.connectionString, {
+    useGlobalProviders: false,
+  });
   // Prefer connection string if provided
   if (config.connectionString) {
     client.config.connectionString = config.connectionString;
   }
+  client.commonProperties['deployment.platform'] = config.platform;
+  client.commonProperties['service.version'] = config.release;
 
   // Expose globally so subsequent HMR reloads reuse the same client
   (g as any).__appInsightsClient__ = client;
@@ -76,4 +58,4 @@ if (config.connectionString && !g[globalKey]) {
 // Export a stable client reference for route handlers
 export const defaultClient: appInsights.TelemetryClient =
   ((globalThis as any).__appInsightsClient__ as appInsights.TelemetryClient) ??
-  new appInsights.TelemetryClient();
+  new appInsights.TelemetryClient(undefined, { useGlobalProviders: false });

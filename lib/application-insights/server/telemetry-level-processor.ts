@@ -1,6 +1,11 @@
-import { TraceFlags } from '@opentelemetry/api';
-import { ReadableSpan, SpanProcessor } from '@opentelemetry/sdk-trace-base';
-import { TelemetryLevel, telemetryLevel } from '../telemetry-level';
+import { Span, SpanStatusCode, TraceFlags } from '@opentelemetry/api';
+import { ReadableSpan, SpanProcessor } from '@opentelemetry/sdk-trace';
+import {
+  successSampleRate,
+  TelemetryLevel,
+  telemetryLevel,
+} from '../telemetry-level';
+import { config } from '../config';
 
 // Determine if this process is running in a local developer environment.
 // Combines common environment flags and (if present) OTEL resource attributes
@@ -44,13 +49,47 @@ function isLocalDev(span?: ReadableSpan): boolean {
   // 3) Default: not local
   return false;
 }
+
+function isExpectedNotFound(span: ReadableSpan): boolean {
+  const attributes = span.attributes;
+  const value =
+    attributes['http.target'] ??
+    attributes['http.route'] ??
+    attributes['http.url'] ??
+    attributes['url.full'];
+  if (typeof value !== 'string') return false;
+  let path = value.split('?')[0];
+  try {
+    path = new URL(value).pathname;
+  } catch {}
+  return (
+    /\/matches\/[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}\/skill$/.test(
+      path,
+    ) ||
+    /\/playlist\/[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}\/csrs$/.test(
+      path,
+    )
+  );
+}
+
 export class TelemetryLevelProcessor implements SpanProcessor {
+  constructor(
+    private readonly level = telemetryLevel,
+    private readonly sampleRate = successSampleRate,
+  ) {}
+
   forceFlush(): Promise<void> {
     return Promise.resolve();
   }
-  onStart(): void {}
+  onStart(span: Span): void {
+    span.setAttribute('deployment.platform', config.platform);
+    span.setAttribute('service.version', config.release);
+    if (this.level === TelemetryLevel.Sampled) {
+      span.setAttribute('telemetry.success_sample_rate', this.sampleRate);
+    }
+  }
   onEnd(span: ReadableSpan): void {
-    switch (telemetryLevel) {
+    switch (this.level) {
       case TelemetryLevel.None: {
         span.spanContext().traceFlags = TraceFlags.NONE;
         break;
@@ -60,6 +99,27 @@ export class TelemetryLevelProcessor implements SpanProcessor {
         if (!isLocalDev(span)) {
           span.spanContext().traceFlags = TraceFlags.NONE;
         }
+        break;
+      }
+      case TelemetryLevel.Sampled: {
+        const status =
+          span.attributes['http.response.status_code'] ??
+          span.attributes['http.status_code'];
+        const numericStatus =
+          typeof status === 'number' || typeof status === 'string'
+            ? Number(status)
+            : 0;
+        if (numericStatus === 404 && isExpectedNotFound(span)) {
+          span.spanContext().traceFlags = TraceFlags.NONE;
+          break;
+        }
+        const failure =
+          span.status.code === SpanStatusCode.ERROR || numericStatus >= 400;
+        const sampled =
+          parseInt(span.spanContext().traceId.slice(0, 8), 16) / 0x100000000 <
+          this.sampleRate;
+        if (!failure && !sampled)
+          span.spanContext().traceFlags = TraceFlags.NONE;
         break;
       }
       case TelemetryLevel.FailuresOnly: {
@@ -100,10 +160,10 @@ export class TelemetryLevelProcessor implements SpanProcessor {
               if (
                 path &&
                 (/\/matches\/[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}\/skill$/.test(
-                  path
+                  path,
                 ) ||
                   /playlist\/[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}\/csrs/.test(
-                    path
+                    path,
                   ))
               ) {
                 span.spanContext().traceFlags = TraceFlags.NONE;

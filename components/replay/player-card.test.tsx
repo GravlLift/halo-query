@@ -37,6 +37,7 @@ it('updates displayed player state while ignoring movement alone', () => {
     players: [player],
     bounds: { minX: 0, maxX: 1, minY: 0, maxY: 1 },
     at: () => [],
+    gameClock: () => undefined,
     trail: () => [],
     scores: () => [],
     status,

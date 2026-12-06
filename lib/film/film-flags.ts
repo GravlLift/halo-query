@@ -117,17 +117,46 @@ export function projectFlagTimeline(
     });
   for (const [ground, object] of data.groundWeapons.entries()) {
     if (tagNumber(field(object, 'tag')) !== FLAG_IDENTITY) continue;
-    const point = normalizedPoint(data.coordinates, field(object, 'position'));
     const from = number(field(object, 'from'));
     const to = number(field(object, 'removed'));
-    if (point && from !== undefined)
-      actions.push({
-        timeMs: (from * 1000) / 60,
-        rank: 3,
-        kind: 'ground',
-        point,
-        ground,
-      });
+    const path = field(object, 'path');
+    if (Array.isArray(path)) {
+      for (const sample of path) {
+        const tick = number(field(sample, 'tick'));
+        const point = normalizedPoint(
+          data.coordinates,
+          field(sample, 'position'),
+        );
+        if (
+          tick === undefined ||
+          from === undefined ||
+          tick < from ||
+          (to !== undefined && tick >= to) ||
+          !point
+        )
+          continue;
+        actions.push({
+          timeMs: (tick * 1000) / 60,
+          rank: 3,
+          kind: 'ground',
+          point,
+          ground,
+        });
+      }
+    } else {
+      const point = normalizedPoint(
+        data.coordinates,
+        field(object, 'position'),
+      );
+      if (point && from !== undefined)
+        actions.push({
+          timeMs: (from * 1000) / 60,
+          rank: 3,
+          kind: 'ground',
+          point,
+          ground,
+        });
+    }
     if (to !== undefined)
       actions.push({
         timeMs: (to * 1000) / 60,
@@ -201,7 +230,11 @@ export function projectFlagTimeline(
           ? undefined
           : groundTeams.get(action.ground);
     else if (action.kind === 'ground')
-      team = nearest(action.point, action.timeMs);
+      team =
+        (action.ground === undefined
+          ? undefined
+          : groundTeams.get(action.ground)) ??
+        nearest(action.point, action.timeMs);
     else if (action.kind === 'drop')
       team = [...states].find(
         ([, state]) =>
@@ -212,6 +245,13 @@ export function projectFlagTimeline(
     const state = states.get(team);
     const home = homes.find((home) => home.team === team);
     if (!state || !home) continue;
+    if (
+      action.kind === 'ground' &&
+      action.ground !== undefined &&
+      groundTeams.has(action.ground) &&
+      state.ground !== action.ground
+    )
+      continue;
     if (action.kind === 'grab' && action.actor !== undefined) {
       state.actor = action.actor;
       state.ground = undefined;

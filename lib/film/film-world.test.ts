@@ -54,6 +54,104 @@ const base: Parameters<typeof projectFlagTimeline>[0] = {
 };
 
 describe('canonical CTF flags', () => {
+  it('samples a moving flag without leaking its final position or switching its team', () => {
+    const data: typeof base = {
+      ...base,
+      coordinates: {
+        source: 'LevelBox',
+        scale_x: 1,
+        scale_y: 1,
+        offset_x: 0,
+        offset_y: 0,
+        spawn_fit: null,
+      },
+      events: [{ tick: 60, event: { type: 'flag', kind: 'grab', player: 7 } }],
+      groundWeapons: [
+        {
+          tag: tagId(0x2a392328),
+          from: 90,
+          removed: 180,
+          taken: false,
+          position: { x: -0.5 * 32768, y: 0.21 * 32768 },
+          path: [
+            { tick: 89, position: { x: 0, y: 0 } },
+            { tick: 91, position: { x: -0.5 * 32768, y: 0.79 * 32768 } },
+            { tick: 120, position: { x: -0.5 * 32768, y: 0.5 * 32768 } },
+            { tick: 150, position: { x: -0.5 * 32768, y: 0.21 * 32768 } },
+            { tick: 180, position: { x: 0, y: 0 } },
+          ],
+        },
+      ],
+    };
+    const replayFor = (events: typeof data.events) =>
+      createReplay(
+        positions,
+        undefined,
+        undefined,
+        [],
+        [],
+        [],
+        {
+          timeline: projectFlagTimeline({ ...data, events }, positions, homes),
+        },
+        10000,
+      );
+    const replay = replayFor(data.events);
+    assert.equal(
+      replay.objectives(1500).find((flag) => flag.team === 1)?.actor,
+      0,
+    );
+    assert.equal(
+      replay.objectives(1600).find((flag) => flag.team === 1)?.x,
+      0.79,
+    );
+    assert.equal(
+      replay.objectives(2100).find((flag) => flag.team === 1)?.x,
+      0.5,
+    );
+    assert.equal(
+      replay.objectives(2600).find((flag) => flag.team === 1)?.x,
+      0.21,
+    );
+    assert.equal(
+      replay.objectives(2600).find((flag) => flag.team === 0)?.state,
+      'home',
+    );
+    assert.equal(
+      replay.objectives(3100).find((flag) => flag.team === 1)?.state,
+      'home',
+    );
+    const changes: { tick: number; event: Record<string, string | number> }[] =
+      [
+        {
+          tick: 130,
+          event: {
+            type: 'pickup',
+            player: 7,
+            item: tagId(0x2a392328),
+            slot: 0,
+          },
+        },
+        { tick: 130, event: { type: 'flag', kind: 'return', player: 9 } },
+        { tick: 130, event: { type: 'flag', kind: 'capture', player: 7 } },
+      ];
+    for (const event of changes) {
+      const changed = replayFor([...data.events, event]);
+      const flag = changed.objectives(2600).find((flag) => flag.team === 1);
+      assert.equal(
+        flag?.state,
+        event.event.type === 'pickup' ? 'carried' : 'home',
+      );
+      if (event.event.type === 'pickup') {
+        assert.equal(flag?.actor, 0);
+        assert.equal(
+          changed.objectives(3100).find((flag) => flag.team === 1)?.actor,
+          0,
+        );
+      }
+    }
+  });
+
   it('returns an abandoned flag home without letting a stale removal erase a new carrier', () => {
     const data: typeof base = {
       ...base,
@@ -210,14 +308,10 @@ describe('canonical CTF flags', () => {
         victim: 7,
         killer: 9,
         killer_damage_percent: 100,
-        assistant: null,
         assistant_damage_percent: 0,
         suicide: false,
-        headshot: null,
         scored: true,
         cause: null,
-        weapon: null,
-        position: null,
       },
     };
     const timeline = projectFlagTimeline(

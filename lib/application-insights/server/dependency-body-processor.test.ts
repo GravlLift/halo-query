@@ -2,10 +2,10 @@
 import { ResolvablePromise } from '@gravllift/utilities';
 import { SpanKind, trace } from '@opentelemetry/api';
 import {
-  BasicTracerProvider,
+  TracerProvider,
   InMemorySpanExporter,
   SimpleSpanProcessor,
-} from '@opentelemetry/sdk-trace-base';
+} from '@opentelemetry/sdk-trace';
 import { createServer, request } from 'http';
 import type { IncomingMessage, Server } from 'http';
 import { DependencyBodyProcessor } from './dependency-body-processor';
@@ -108,8 +108,8 @@ describe('DependencyBodyProcessor HTTP body capture', () => {
 
   it('exports captured bodies on the dependency span', async () => {
     const exporter = new InMemorySpanExporter();
-    const provider = new BasicTracerProvider({
-      spanProcessors: [processor, new SimpleSpanProcessor(exporter)],
+    const provider = new TracerProvider({
+      spanProcessors: [processor, new SimpleSpanProcessor({ exporter })],
     });
     trace.setGlobalTracerProvider(provider);
     const span = provider.getTracer('test').startSpan('request', {

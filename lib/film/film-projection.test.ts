@@ -360,14 +360,10 @@ describe('canonical oddball projection', () => {
           victim: 7,
           killer: 9,
           killer_damage_percent: 100,
-          assistant: null,
           assistant_damage_percent: 0,
           suicide: false,
-          headshot: null,
           scored: true,
           cause: null,
-          weapon: null,
-          position: null,
         },
       },
     ],
@@ -450,6 +446,61 @@ describe('canonical oddball projection', () => {
     );
     assert.equal(replay.objectives(250).length, 0);
     assert.equal(replay.objectives(1700)[0].actor, 0);
+    assert.equal(replay.objectives(3000)[0].actor, 1);
+  });
+
+  it('does not project a dropped ball final position backward over its recorded path', () => {
+    const timeline = projectOddballTimeline(
+      {
+        ...data,
+        kills: [],
+        groundWeapons: [
+          {
+            tag: tagId(0x17592c),
+            from: 100,
+            removed: 180,
+            position: { x: -0.9 * 32768, y: 0.9 * 32768 },
+            path: [
+              {
+                tick: 110,
+                position: { x: -0.56 * 32768, y: 0.46 * 32768 },
+              },
+              {
+                tick: 170,
+                position: { x: -0.9 * 32768, y: 0.9 * 32768 },
+              },
+              {
+                tick: 180,
+                position: { x: 0, y: 0 },
+              },
+            ],
+          },
+        ],
+      },
+      ballPositions,
+      [],
+    );
+    const replay = createReplay(
+      ballPositions,
+      undefined,
+      undefined,
+      [],
+      [],
+      [],
+      { timeline },
+      10000,
+    );
+    assert.equal(replay.objectives(1600)[0].actor, 0);
+    assert.deepEqual(replay.objectives(1700)[0], {
+      kind: 'skull',
+      state: 'dropped',
+      team: undefined,
+      x: 0.2,
+      y: 0.3,
+    });
+    assert.equal(replay.objectives(1900)[0].x, 0.46);
+    assert.equal(replay.objectives(1900)[0].y, 0.56);
+    assert.equal(replay.objectives(2900)[0].x, 0.9);
     assert.equal(replay.objectives(3000)[0].actor, 1);
   });
 
