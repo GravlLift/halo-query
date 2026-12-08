@@ -42,7 +42,7 @@ export default function MiniMap({
   clock?: { readonly current: number };
   compact?: boolean;
 }) {
-  const dragRef = useRef<{ x: number; y: number } | null>(null);
+  const pointersRef = useRef(new Map<number, { x: number; y: number }>());
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [view, setView] = useState<View>(DEFAULT_VIEW);
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
@@ -170,30 +170,61 @@ export default function MiniMap({
             width: '100%',
             height: '100%',
             borderRadius: 6,
-            cursor: dragRef.current ? 'grabbing' : 'grab',
+            cursor: pointersRef.current.size ? 'grabbing' : 'grab',
             touchAction: 'none',
           }}
           onPointerDown={(e) => {
             e.currentTarget.setPointerCapture(e.pointerId);
-            dragRef.current = { x: e.clientX, y: e.clientY };
+            pointersRef.current.set(e.pointerId, {
+              x: e.clientX,
+              y: e.clientY,
+            });
           }}
           onPointerMove={(e) => {
-            const last = dragRef.current;
+            const pointers = pointersRef.current;
+            const last = pointers.get(e.pointerId);
             if (!last) return;
-            const dx = e.clientX - last.x;
-            const dy = e.clientY - last.y;
-            dragRef.current = { x: e.clientX, y: e.clientY };
-            setView((v) => ({
-              ...v,
-              panX: v.panX + dx,
-              panY: v.panY + dy,
-            }));
+            const [first, second] = [...pointers.entries()];
+            pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+            if (!second) {
+              const dx = e.clientX - last.x;
+              const dy = e.clientY - last.y;
+              setView((v) => ({
+                ...v,
+                panX: v.panX + dx,
+                panY: v.panY + dy,
+              }));
+              return;
+            }
+            const [a, b] = [first[1], second[1]];
+            const [nextA, nextB] = [
+              pointers.get(first[0])!,
+              pointers.get(second[0])!,
+            ];
+            const rect = e.currentTarget.getBoundingClientRect();
+            const distance = Math.hypot(a.x - b.x, a.y - b.y);
+            const nextDistance = Math.hypot(
+              nextA.x - nextB.x,
+              nextA.y - nextB.y,
+            );
+            const midX = (nextA.x + nextB.x) / 2 - rect.left;
+            const midY = (nextA.y + nextB.y) / 2 - rect.top;
+            const dx = midX - ((a.x + b.x) / 2 - rect.left);
+            const dy = midY - ((a.y + b.y) / 2 - rect.top);
+            setView((v) =>
+              zoomAbout(
+                { ...v, panX: v.panX + dx, panY: v.panY + dy },
+                distance > 0 ? nextDistance / distance : 1,
+                midX,
+                midY,
+              ),
+            );
           }}
-          onPointerUp={() => {
-            dragRef.current = null;
+          onPointerUp={(e) => {
+            pointersRef.current.delete(e.pointerId);
           }}
-          onPointerCancel={() => {
-            dragRef.current = null;
+          onPointerCancel={(e) => {
+            pointersRef.current.delete(e.pointerId);
           }}
           onDoubleClick={() => setView(DEFAULT_VIEW)}
         />
