@@ -545,14 +545,17 @@ export default function Replay({
                     justify="center"
                     gap={4}
                     flexShrink={0}
+                    minH={8}
                     fontVariantNumeric="tabular-nums"
                     position="relative"
                   >
                     <Button
-                      size="xs"
+                      size="2xs"
                       variant={cardsVisible ? 'subtle' : 'outline'}
                       position="absolute"
                       left={0}
+                      top="50%"
+                      transform="translateY(-50%)"
                       aria-label={
                         cardsVisible ? 'Hide player cards' : 'Show player cards'
                       }
