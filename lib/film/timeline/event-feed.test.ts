@@ -48,6 +48,62 @@ test('keeps nearby, unrelated and ambiguous awards standalone', () => {
   }
 });
 
+test('attaches awards one tick after a kill and prefers exact-tick candidates', () => {
+  const followingTick = buildEventFeed(
+    [kill],
+    [],
+    [medal('killer', 2017)],
+    [killer],
+  );
+  assert.equal(followingTick.length, 1);
+  assert.deepEqual(
+    followingTick[0].medals?.map((award) => award.id),
+    [9],
+  );
+
+  const exactAndPrevious = buildEventFeed(
+    [kill, { ...kill, timeMs: 2017, victim: { xuid: 'other', team: 1 } }],
+    [],
+    [medal('killer', 2017)],
+    [killer],
+  );
+  assert.equal(exactAndPrevious.length, 2);
+  assert.equal(exactAndPrevious[0].medals, undefined);
+  assert.deepEqual(
+    exactAndPrevious[1].medals?.map((award) => award.id),
+    [9],
+  );
+});
+
+test('keeps medals standalone when the nearest eligible event is more than one tick earlier', () => {
+  const entries = buildEventFeed([kill], [], [medal('killer', 2034)], [killer]);
+  assert.equal(entries.length, 2);
+  assert.equal(entries.find((entry) => 'type' in entry)?.type, 'medal');
+});
+
+test('does not use the one-tick grace for assists or prior standalone medals', () => {
+  const assistOnly = buildEventFeed(
+    [{ ...kill, killer: victim, damageAssists: [killer] }],
+    [],
+    [medal('killer', 2017)],
+    [killer],
+  );
+  assert.equal(assistOnly.length, 2);
+  assert.equal(assistOnly.find((entry) => 'type' in entry)?.type, 'medal');
+
+  const standaloneFirst = buildEventFeed(
+    [],
+    [],
+    [medal('killer', 1000), medal('killer', 1017, 10)],
+    [killer],
+  );
+  assert.equal(standaloneFirst.length, 2);
+  assert.deepEqual(
+    standaloneFirst.map((entry) => entry.medals?.length),
+    [1, 1],
+  );
+});
+
 test('attaches objective and assister medals and groups standalone awards by player', () => {
   const entries = buildEventFeed(
     [{ ...kill, damageAssists: [{ xuid: 'assist' }] }],

@@ -24,6 +24,7 @@ export function buildEventFeed(
 ): EventFeedEntry[] {
   const entries: EventFeedEntry[] = [...kills, ...objectives];
   const tickAt = (timeMs: number) => Math.round((timeMs * 60) / 1000);
+  const maximumEventLagTicks = 1;
   const seen = new Set<string>();
   for (const highlight of highlights) {
     if (!highlight.isMedal) continue;
@@ -42,21 +43,33 @@ export function buildEventFeed(
       player,
     };
     const multikill = highlight.medalType >= 0 && highlight.medalType <= 8;
-    const matches = entries.filter((entry) => {
-      if (tickAt(entry.timeMs) !== tick) return false;
-      if (multikill)
-        return !('type' in entry) && entry.killer?.xuid === player.xuid;
-      if ('type' in entry) return entry.player?.xuid === player.xuid;
-      return (
-        entry.killer?.xuid === player.xuid ||
-        entry.victim?.xuid === player.xuid ||
-        entry.damageAssists.some((assist) => assist.xuid === player.xuid)
-      );
-    });
+    const matches: { entry: EventFeedEntry; lagTicks: number }[] = [];
+    for (const entry of entries) {
+      const eventTick = tickAt(entry.timeMs);
+      const lagTicks = tick - eventTick;
+      if (lagTicks < 0 || lagTicks > maximumEventLagTicks) continue;
+      if (
+        lagTicks === 1 &&
+        ('type' in entry || entry.killer?.xuid !== player.xuid)
+      )
+        continue;
+      const matchesPlayer = multikill
+        ? !('type' in entry) && entry.killer?.xuid === player.xuid
+        : 'type' in entry
+          ? entry.player?.xuid === player.xuid
+          : entry.killer?.xuid === player.xuid ||
+            entry.victim?.xuid === player.xuid ||
+            entry.damageAssists.some((assist) => assist.xuid === player.xuid);
+      if (matchesPlayer) matches.push({ entry, lagTicks });
+    }
+    const nearestLag = Math.min(...matches.map((match) => match.lagTicks));
+    const nearestMatches = matches.filter(
+      (match) => match.lagTicks === nearestLag,
+    );
     const entry = multikill
-      ? matches.at(-1)
-      : matches.length === 1
-        ? matches[0]
+      ? nearestMatches.at(-1)?.entry
+      : nearestMatches.length === 1
+        ? nearestMatches[0].entry
         : undefined;
     if (entry) {
       entries[entries.indexOf(entry)] = {
