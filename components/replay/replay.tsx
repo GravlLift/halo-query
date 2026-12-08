@@ -119,6 +119,7 @@ export default function Replay({
   const [mediaHintDismissed, setMediaHintDismissed, mediaHintReady] =
     useLocalStorage('replay.mediaHintDismissed', false);
   const mediaPanelSizeRef = useRef(MEDIA_PANEL_DEFAULT_SIZE);
+  const splitterPointerRef = useRef<{ x: number; y: number; dragged: boolean }>();
   const splitter = useSplitter({
     panels: [
       { id: 'replay', minSize: 40 },
@@ -745,7 +746,7 @@ export default function Replay({
                   >
                     <Text fontSize="sm">
                       Add gameplay footage to watch alongside the replay.
-                      Double-click to open the media panel.
+                      Click to open the media panel.
                     </Text>
                     <Button
                       size="xs"
@@ -779,18 +780,35 @@ export default function Replay({
             hideBelow="md"
             aria-label={
               mediaCollapsed
-                ? 'Media panel (double-click to expand)'
-                : 'Resize media panel (double-click to collapse)'
+                ? 'Media panel (click to expand)'
+                : 'Resize media panel (click to collapse)'
             }
             title={
               mediaCollapsed
-                ? 'Double-click to show media'
-                : 'Drag to resize, double-click to hide media'
+                ? 'Click to show media'
+                : 'Drag to resize, click to hide media'
             }
-            onDoubleClick={toggleMediaPanel}
+            onClick={(event) => {
+              if (event.detail === 0 || !splitterPointerRef.current?.dragged)
+                toggleMediaPanel();
+              splitterPointerRef.current = undefined;
+            }}
             // zag-js's resize math throws when resizing from a 0-size panel.
             onPointerDownCapture={(e) => {
+              splitterPointerRef.current = {
+                x: e.clientX,
+                y: e.clientY,
+                dragged: false,
+              };
               if (mediaCollapsed) e.stopPropagation();
+            }}
+            onPointerMoveCapture={(e) => {
+              const pointer = splitterPointerRef.current;
+              if (
+                pointer &&
+                Math.hypot(e.clientX - pointer.x, e.clientY - pointer.y) > 4
+              )
+                pointer.dragged = true;
             }}
             onKeyDownCapture={(e) => {
               if (!mediaCollapsed) return;

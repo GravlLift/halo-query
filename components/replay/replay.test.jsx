@@ -53,6 +53,9 @@ jest.mock('@chakra-ui/react', () => {
         'aria-label': label,
         'data-testid': testId,
         w,
+        onClick,
+        onPointerDownCapture,
+        onPointerMoveCapture,
         onPointerMove,
         onPointerLeave,
       },
@@ -65,6 +68,9 @@ jest.mock('@chakra-ui/react', () => {
           'aria-label': label,
           'data-testid': testId,
           'data-width': w,
+          onClick,
+          onPointerDownCapture,
+          onPointerMoveCapture,
           onPointerMove,
           onPointerLeave,
           ref,
@@ -121,11 +127,11 @@ jest.mock('@chakra-ui/react', () => {
       ResizeTriggerSeparator: component,
       ResizeTriggerIndicator: component,
     },
-    useSplitter: () => ({
-      isPanelCollapsed: () => true,
-      expandPanel: jest.fn(),
-      collapsePanel: jest.fn(),
-    }),
+    useBreakpointValue: () => false,
+    useSplitter: () => {
+      const [sizes, setSizes] = React.useState([100, 0]);
+      return { isPanelCollapsed: () => sizes[1] === 0, setSizes };
+    },
     Slider: {
       Root: slider,
       Control: component,
@@ -162,10 +168,21 @@ it('shows a dismissible hint for opening the media panel', async () => {
     await act(async () => root.render(<Replay match={{ MatchId: 'match' }} />));
     const hint = container.querySelector('[aria-label="Media panel feature"]');
     expect(hint.textContent).toContain('Add gameplay footage');
-    expect(hint.textContent).toContain('Double-click to open the media panel.');
+    expect(hint.textContent).toContain('Click to open the media panel.');
     expect(
-      container.querySelector('[aria-label="Media panel (double-click to expand)"] svg.lucide-video'),
+      container.querySelector('[aria-label="Media panel (click to expand)"] svg.lucide-video'),
     ).not.toBeNull();
+    const splitter = container.querySelector('[aria-label="Media panel (click to expand)"]');
+    act(() => splitter.click());
+    expect(splitter.getAttribute('aria-label')).toBe('Resize media panel (click to collapse)');
+    act(() => {
+      splitter.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 100 }));
+      splitter.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 120 }));
+      splitter.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1, clientX: 120 }));
+    });
+    expect(splitter.getAttribute('aria-label')).toBe('Resize media panel (click to collapse)');
+    act(() => splitter.click());
+    expect(splitter.getAttribute('aria-label')).toBe('Media panel (click to expand)');
     const feedToggle = container.querySelector('[aria-label="Hide event feed"]');
     expect(feedToggle.getAttribute('data-bg')).toBe('bg.emphasized');
     expect(feedToggle.getAttribute('aria-pressed')).toBe('true');
