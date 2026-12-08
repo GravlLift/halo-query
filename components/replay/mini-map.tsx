@@ -23,8 +23,11 @@ export default function MiniMap({
   objectives,
   background,
   leftOverlay,
+  rightOverlay,
+  topOverlay,
   renderer,
   clock,
+  compact = false,
 }: {
   state: LoadState;
   points: ReplayPoint[];
@@ -33,8 +36,11 @@ export default function MiniMap({
   objectives: MapObjective[];
   background?: LoadedBackground;
   leftOverlay?: HTMLElement | null;
+  rightOverlay?: HTMLElement | null;
+  topOverlay?: HTMLElement | null;
   renderer?: MapRenderer;
   clock?: { readonly current: number };
+  compact?: boolean;
 }) {
   const dragRef = useRef<{ x: number; y: number } | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -44,30 +50,36 @@ export default function MiniMap({
     width: CANVAS_SIZE,
     height: CANVAS_SIZE,
     leftInset: 0,
+    rightInset: 0,
+    topInset: 0,
   });
 
-  // The canvas fills the container; the map is fitted inside it when drawing.
+  // The canvas fills the container; the map is fitted inside the uncovered area when drawing.
   useEffect(() => {
     if (!container) return;
     const observer = new ResizeObserver(() => {
       const rect = container.getBoundingClientRect();
       const width = Math.floor(rect.width);
       const height = Math.floor(rect.height);
+      const clamp = (value: number, max: number) =>
+        Math.max(0, Math.min(max, value));
       const leftInset = leftOverlay
-        ? Math.max(
-            0,
-            Math.min(
-              width,
-              leftOverlay.getBoundingClientRect().right - rect.left,
-            ),
-          )
+        ? clamp(leftOverlay.getBoundingClientRect().right - rect.left, width)
         : 0;
-      if (width > 0 && height > 0) setSize({ width, height, leftInset });
+      const rightInset = rightOverlay
+        ? clamp(rect.right - rightOverlay.getBoundingClientRect().left, width)
+        : 0;
+      const topInset = topOverlay
+        ? clamp(topOverlay.getBoundingClientRect().bottom - rect.top, height)
+        : 0;
+      if (width > 0 && height > 0)
+        setSize({ width, height, leftInset, rightInset, topInset });
     });
     observer.observe(container);
-    if (leftOverlay) observer.observe(leftOverlay);
+    for (const overlay of [leftOverlay, rightOverlay, topOverlay])
+      if (overlay) observer.observe(overlay);
     return () => observer.disconnect();
-  }, [container, leftOverlay]);
+  }, [container, leftOverlay, rightOverlay, topOverlay]);
 
   useEffect(() => {
     if (state.status !== 'ready' || !canvasRef.current) return;
@@ -185,7 +197,7 @@ export default function MiniMap({
           }}
           onDoubleClick={() => setView(DEFAULT_VIEW)}
         />
-        {state.status === 'ready' && (
+        {state.status === 'ready' && !compact && (
           <MiniMapDrawing
             bounds={background?.content ?? state.replay.bounds}
             size={size}
@@ -196,13 +208,14 @@ export default function MiniMap({
         <Flex
           position="absolute"
           bottom={2}
-          right={2}
+          right={`${size.rightInset + 8}px`}
           direction="column"
           align="center"
           gap={1}
           color="white"
         >
           <Slider.Root
+            display={compact ? 'none' : undefined}
             aria-label={['Zoom']}
             orientation="vertical"
             h="100px"
@@ -216,8 +229,8 @@ export default function MiniMap({
                 zoomAbout(
                   v,
                   target / v.zoom,
-                  (size.width + size.leftInset) / 2,
-                  size.height / 2,
+                  (size.leftInset + size.width - size.rightInset) / 2,
+                  (size.topInset + size.height) / 2,
                 ),
               );
             }}

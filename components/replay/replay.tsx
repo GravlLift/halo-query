@@ -9,8 +9,8 @@ import {
   NativeSelect,
   Splitter,
   Text,
+  useBreakpointValue,
   useSplitter,
-  HStack,
 } from '@chakra-ui/react';
 import { ProgressiveMatch } from '@gravllift/halo-helpers';
 import {
@@ -104,8 +104,14 @@ export default function Replay({
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [hover, setHover] = useState<{ px: number; timeMs: number }>();
-  const [feedVisible, setFeedVisible] = useState(true);
+  const compact =
+    useBreakpointValue({ base: true, md: false }, { ssr: false }) ?? false;
+  const [feedVisible, setFeedVisible] = useState(!compact);
   const [cardsVisible, setCardsVisible] = useState(true);
+  const showCards = cardsVisible && !compact;
+  const [leftPanel, setLeftPanel] = useState<HTMLDivElement | null>(null);
+  const [rightPanel, setRightPanel] = useState<HTMLDivElement | null>(null);
+  const [scoreboard, setScoreboard] = useState<HTMLDivElement | null>(null);
   const [aligning, setAligning] = useState(false);
   const [mediaHintDismissed, setMediaHintDismissed, mediaHintReady] =
     useLocalStorage('replay.mediaHintDismissed', false);
@@ -127,6 +133,9 @@ export default function Replay({
     },
   });
   const mediaCollapsed = splitter.isPanelCollapsed(MEDIA_PANEL_ID);
+  useEffect(() => {
+    if (compact && !mediaCollapsed) splitter.setSizes([100, 0]);
+  }, [compact, mediaCollapsed, splitter]);
   const toggleMediaPanel = () =>
     splitter.setSizes(
       mediaCollapsed
@@ -511,96 +520,14 @@ export default function Replay({
                   )}
                 </chakra.button>
               </Box>
-              <Grid
-                templateColumns={
-                  cardsVisible ? `auto minmax(0, 1fr) auto` : 'minmax(0, 1fr)'
-                }
-                columnGap={3}
+              <Box
+                data-testid="replay-map-container"
+                position="relative"
                 h="100%"
+                minW={0}
                 minH={0}
               >
-                {cardsVisible && (
-                  <TeamPanel
-                    players={leftPlayers}
-                    replay={replay}
-                    points={points}
-                    timeMs={timeMs}
-                    color={teamColorOf(leftTeam)}
-                    side="left"
-                  />
-                )}
-                <HStack
-                  data-testid="replay-map-container"
-                  position="relative"
-                  display="grid"
-                  gridTemplateRows="auto minmax(0, 1fr)"
-                  minW={0}
-                  minH={0}
-                  h="100%"
-                  gap={4}
-                >
-                  <Flex
-                    data-testid="replay-scoreboard"
-                    align="center"
-                    justify="center"
-                    gap={4}
-                    flexShrink={0}
-                    minH={8}
-                    fontVariantNumeric="tabular-nums"
-                    position="relative"
-                  >
-                    <Button
-                      size="2xs"
-                      variant={cardsVisible ? 'subtle' : 'outline'}
-                      position="absolute"
-                      left={0}
-                      top="50%"
-                      transform="translateY(-50%)"
-                      aria-label={
-                        cardsVisible ? 'Hide player cards' : 'Show player cards'
-                      }
-                      aria-pressed={cardsVisible}
-                      title={
-                        cardsVisible ? 'Hide player cards' : 'Show player cards'
-                      }
-                      onClick={() => setCardsVisible((v) => !v)}
-                    >
-                      <Users size={14} />
-                    </Button>
-                    {scores.map((s, i) => (
-                      <Fragment key={s.team ?? `slot${i}`}>
-                        {i === clockIndex && gameClock && (
-                          <Text
-                            aria-label="Game clock"
-                            data-testid="game-clock"
-                            fontVariantNumeric="tabular-nums"
-                          >
-                            {formatTime(gameClock?.left * 1000)}
-                          </Text>
-                        )}
-                        <Text
-                          fontSize="2xl"
-                          fontWeight="bold"
-                          color={
-                            s.team !== undefined && teamColors.length > 0
-                              ? teamColors[s.team % teamColors.length]
-                              : undefined
-                          }
-                        >
-                          {s.roundsWon ?? s.score}
-                        </Text>
-                      </Fragment>
-                    ))}
-                    {clockIndex === scores.length && gameClock && (
-                      <Text
-                        aria-label="Game clock"
-                        data-testid="game-clock"
-                        fontVariantNumeric="tabular-nums"
-                      >
-                        {formatTime(gameClock?.left * 1000)}
-                      </Text>
-                    )}
-                  </Flex>
+                <Box position="absolute" inset={0}>
                   <MiniMap
                     state={state}
                     clock={timeRef}
@@ -609,97 +536,217 @@ export default function Replay({
                     teamColors={teamColors}
                     objectives={state.replay.map.objectives}
                     background={background}
-                    leftOverlay={null}
+                    leftOverlay={leftPanel}
+                    rightOverlay={rightPanel}
+                    topOverlay={scoreboard}
+                    compact={compact}
                   />
-                  {!state.complete && (
-                    <Flex
-                      data-testid="replay-loading-status"
-                      position="absolute"
-                      top={2}
-                      right={2}
-                      zIndex={1}
-                      align="center"
-                      gap={2}
-                      maxW="min(360px, 60%)"
-                      p={2}
-                      bg="blackAlpha.800"
-                      borderRadius="sm"
-                      role="status"
-                      aria-label="Replay loading status"
+                </Box>
+                <Grid
+                  position="absolute"
+                  inset={0}
+                  templateColumns={
+                    showCards ? `auto minmax(0, 1fr) auto` : 'minmax(0, 1fr)'
+                  }
+                  columnGap={3}
+                  templateRows="minmax(0, 1fr)"
+                  minH={0}
+                  p={3}
+                  pointerEvents="none"
+                >
+                  {showCards && (
+                    <Box
+                      ref={setLeftPanel}
+                      h="100%"
+                      minH={0}
+                      pointerEvents="auto"
                     >
-                      {!state.error && <Spinner size="xs" />}
-                      <Text
-                        minW={0}
-                        fontSize="sm"
-                        color={state.error ? 'red.500' : undefined}
+                      <TeamPanel
+                        players={leftPlayers}
+                        replay={replay}
+                        points={points}
+                        timeMs={timeMs}
+                        color={teamColorOf(leftTeam)}
+                        side="left"
+                      />
+                    </Box>
+                  )}
+                  <Box position="relative" minW={0} minH={0}>
+                    <Flex
+                      ref={setScoreboard}
+                      data-testid="replay-scoreboard"
+                      align="center"
+                      justify="center"
+                      gap={4}
+                      minH={8}
+                      fontVariantNumeric="tabular-nums"
+                      position="relative"
+                      textShadow="0 1px 3px black"
+                    >
+                      <Button
+                        hideBelow="md"
+                        pointerEvents="auto"
+                        size="2xs"
+                        variant={cardsVisible ? 'subtle' : 'outline'}
+                        position="absolute"
+                        left={0}
+                        top="50%"
+                        transform="translateY(-50%)"
+                        aria-label={
+                          cardsVisible
+                            ? 'Hide player cards'
+                            : 'Show player cards'
+                        }
+                        aria-pressed={cardsVisible}
+                        title={
+                          cardsVisible
+                            ? 'Hide player cards'
+                            : 'Show player cards'
+                        }
+                        onClick={() => setCardsVisible((v) => !v)}
                       >
-                        {state.error
-                          ? `Loading stopped: ${state.error}`
-                          : (state.progress ?? 'Loading more of the replay...')}
-                      </Text>
-                      {state.error && (
-                        <Button size="xs" onClick={() => load()} flexShrink={0}>
-                          Retry
-                        </Button>
+                        <Users size={14} />
+                      </Button>
+                      {scores.map((s, i) => (
+                        <Fragment key={s.team ?? `slot${i}`}>
+                          {i === clockIndex && gameClock && (
+                            <Text
+                              aria-label="Game clock"
+                              data-testid="game-clock"
+                              fontVariantNumeric="tabular-nums"
+                            >
+                              {formatTime(gameClock?.left * 1000)}
+                            </Text>
+                          )}
+                          <Text
+                            fontSize="2xl"
+                            fontWeight="bold"
+                            color={
+                              s.team !== undefined && teamColors.length > 0
+                                ? teamColors[s.team % teamColors.length]
+                                : undefined
+                            }
+                          >
+                            {s.roundsWon ?? s.score}
+                          </Text>
+                        </Fragment>
+                      ))}
+                      {clockIndex === scores.length && gameClock && (
+                        <Text
+                          aria-label="Game clock"
+                          data-testid="game-clock"
+                          fontVariantNumeric="tabular-nums"
+                        >
+                          {formatTime(gameClock?.left * 1000)}
+                        </Text>
                       )}
                     </Flex>
+                    {!state.complete && (
+                      <Flex
+                        data-testid="replay-loading-status"
+                        position="absolute"
+                        top={2}
+                        right={2}
+                        zIndex={1}
+                        align="center"
+                        gap={2}
+                        maxW="min(360px, 60%)"
+                        p={2}
+                        bg="blackAlpha.800"
+                        borderRadius="sm"
+                        pointerEvents="auto"
+                        role="status"
+                        aria-label="Replay loading status"
+                      >
+                        {!state.error && <Spinner size="xs" />}
+                        <Text
+                          minW={0}
+                          fontSize="sm"
+                          color={state.error ? 'red.500' : undefined}
+                        >
+                          {state.error
+                            ? `Loading stopped: ${state.error}`
+                            : (state.progress ??
+                              'Loading more of the replay...')}
+                        </Text>
+                        {state.error && (
+                          <Button
+                            size="xs"
+                            onClick={() => load()}
+                            flexShrink={0}
+                          >
+                            Retry
+                          </Button>
+                        )}
+                      </Flex>
+                    )}
+                  </Box>
+                  {showCards && (
+                    <Box
+                      ref={setRightPanel}
+                      h="100%"
+                      minH={0}
+                      pointerEvents="auto"
+                    >
+                      <TeamPanel
+                        players={rightPlayers}
+                        replay={replay}
+                        points={points}
+                        timeMs={timeMs}
+                        color={teamColorOf(rightTeam)}
+                        side="right"
+                      />
+                    </Box>
                   )}
-                </HStack>
-                {cardsVisible && (
-                  <TeamPanel
-                    players={rightPlayers}
-                    replay={replay}
-                    points={points}
-                    timeMs={timeMs}
-                    color={teamColorOf(rightTeam)}
-                    side="right"
-                  />
-                )}
-              </Grid>
-              {mediaCollapsed && mediaHintReady && !mediaHintDismissed && (
-                <Flex
-                  position="absolute"
-                  top="50%"
-                  right={3}
-                  transform="translateY(-50%)"
-                  zIndex={2}
-                  align="start"
-                  gap={2}
-                  maxW="min(280px, calc(100% - 24px))"
-                  p={3}
-                  bg="bg.emphasized"
-                  borderWidth="1px"
-                  borderRadius="md"
-                  boxShadow="md"
-                  _after={{
-                    content: '""',
-                    position: 'absolute',
-                    left: '100%',
-                    top: '50%',
-                    transform: 'translateY(-50%)',
-                    borderTop: '7px solid transparent',
-                    borderBottom: '7px solid transparent',
-                    borderLeft: '8px solid',
-                    borderLeftColor: 'bg.emphasized',
-                  }}
-                  role="note"
-                  aria-label="Media panel feature"
-                >
-                  <Text fontSize="sm">
-                    Add gameplay footage to watch alongside the replay.
-                    Double-click to open the media panel.
-                  </Text>
-                  <Button
-                    size="xs"
-                    variant="ghost"
-                    aria-label="Dismiss media panel hint"
-                    onClick={() => setMediaHintDismissed(true)}
-                    flexShrink={0}
+                </Grid>
+              </Box>
+              {!compact &&
+                mediaCollapsed &&
+                mediaHintReady &&
+                !mediaHintDismissed && (
+                  <Flex
+                    position="absolute"
+                    top="50%"
+                    right={3}
+                    transform="translateY(-50%)"
+                    zIndex={2}
+                    align="start"
+                    gap={2}
+                    maxW="min(280px, calc(100% - 24px))"
+                    p={3}
+                    bg="bg.emphasized"
+                    borderWidth="1px"
+                    borderRadius="md"
+                    boxShadow="md"
+                    _after={{
+                      content: '""',
+                      position: 'absolute',
+                      left: '100%',
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      borderTop: '7px solid transparent',
+                      borderBottom: '7px solid transparent',
+                      borderLeft: '8px solid',
+                      borderLeftColor: 'bg.emphasized',
+                    }}
+                    role="note"
+                    aria-label="Media panel feature"
                   >
-                    <X size={14} />
-                  </Button>
-                </Flex>
-              )}
+                    <Text fontSize="sm">
+                      Add gameplay footage to watch alongside the replay.
+                      Double-click to open the media panel.
+                    </Text>
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      aria-label="Dismiss media panel hint"
+                      onClick={() => setMediaHintDismissed(true)}
+                      flexShrink={0}
+                    >
+                      <X size={14} />
+                    </Button>
+                  </Flex>
+                )}
               {pendingSeek !== undefined && (
                 <Flex
                   position="absolute"
@@ -718,6 +765,7 @@ export default function Replay({
           </Splitter.Panel>
           <Splitter.ResizeTrigger
             id={`replay:${MEDIA_PANEL_ID}`}
+            hideBelow="md"
             aria-label={
               mediaCollapsed
                 ? 'Media panel (double-click to expand)'
@@ -758,6 +806,7 @@ export default function Replay({
           </Splitter.ResizeTrigger>
           <Splitter.Panel
             id={MEDIA_PANEL_ID}
+            hideBelow="md"
             minW={0}
             minH={0}
             // zag-js applies minSize as min-width until a panel is explicitly collapsed.

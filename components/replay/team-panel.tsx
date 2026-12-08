@@ -27,7 +27,13 @@ export function TeamPanel({
       overflowY="auto"
     >
       {players.map((p) => (
-        <Box key={p.actor} flex="1 1 0" display="flex">
+        <Box
+          key={p.actor}
+          flex="1 1 0"
+          display="flex"
+          // The panel is widened by a reserved scrollbar; keep right cards flush to the edge.
+          justifyContent={side === 'right' ? 'flex-end' : undefined}
+        >
           <PlayerCard
             player={p}
             replay={replay}

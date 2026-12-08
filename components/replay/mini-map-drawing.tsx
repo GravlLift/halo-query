@@ -131,9 +131,9 @@ export default function MiniMapDrawing({
         position="absolute"
         bottom={2}
         left={`${size.leftInset + 8}px`}
-        right="56px"
+        right={`${(size.rightInset ?? 0) + 56}px`}
         w="fit-content"
-        maxW={`calc(100% - ${size.leftInset + 64}px)`}
+        maxW={`calc(100% - ${size.leftInset + (size.rightInset ?? 0) + 64}px)`}
         wrap="wrap"
         align="center"
         gap={1}

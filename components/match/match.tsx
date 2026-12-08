@@ -249,7 +249,7 @@ export default function Match({ matchId, filters }: MatchProps) {
                 </Portal>
               </Menu.Root>
             </Box>
-            <VerticalCenter hideBelow="md">
+            <VerticalCenter>
               {match && match.MatchId === matchId && (
                 <Dialog.Root
                   key={matchId}
@@ -274,7 +274,7 @@ export default function Match({ matchId, filters }: MatchProps) {
                         <Dialog.CloseTrigger asChild>
                           <CloseButton size="sm" />
                         </Dialog.CloseTrigger>
-                        <Dialog.Title p={4}>
+                        <Dialog.Title p={4} pe={12}>
                           <MatchHeader matchId={matchId} match={match} />
                         </Dialog.Title>
                         <Dialog.Body flex={1} minH={0} pb={'70px'}>
