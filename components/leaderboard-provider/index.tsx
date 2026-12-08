@@ -1,13 +1,13 @@
 import type { ILeaderboardProvider } from '@gravllift/halo-helpers';
 import { SeverityLevel } from '@microsoft/applicationinsights-web';
 import Dexie from 'dexie';
-import { Context, ReactNode, useEffect, useMemo, useRef } from 'react';
+import { ReactNode, useEffect, useMemo } from 'react';
 import { Observable, Subject } from 'rxjs';
 import { appInsights } from '../../lib/application-insights/client';
 import { LeaderboardEntry } from '../../lib/leaderboard';
 import {
   ensureJoin,
-  selfId,
+  selfId$,
   leave,
   peerStatus$,
   requestEntries,
@@ -16,6 +16,7 @@ import {
 import { HiveMindContext } from './hive-mind-context';
 import { LeaderboardContext } from './leaderboard-context';
 import { useLeaderboardProvider } from './worker-leaderboard';
+import { useObservable } from '../../lib/hooks/use-observable';
 
 export default function LeaderboardProvider({
   children,
@@ -75,12 +76,14 @@ export default function LeaderboardProvider({
     return provider;
   }, [leaderboard, newEntries$]);
 
-  const hiveMindProvider = useRef<
-    typeof HiveMindContext extends Context<infer T> ? T : never
-  >({
-    selfId,
-    peerStatus$,
-  });
+  const selfId = useObservable(selfId$, undefined);
+  const hiveMindProvider = useMemo(
+    () => ({
+      selfId,
+      peerStatus$,
+    }),
+    [selfId],
+  );
 
   useEffect(() => {
     ensureJoin(
@@ -104,13 +107,13 @@ export default function LeaderboardProvider({
       // },
     );
     return () => {
-      leave();
+      void leave();
     };
   }, [leaderboardProvider]);
 
   return (
     <LeaderboardContext.Provider value={leaderboardProvider}>
-      <HiveMindContext.Provider value={hiveMindProvider.current}>
+      <HiveMindContext.Provider value={hiveMindProvider}>
         {children}
       </HiveMindContext.Provider>
     </LeaderboardContext.Provider>

@@ -16,6 +16,7 @@ const config: Config = {
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx'],
   coverageDirectory: '../../coverage/packages/halo-query',
   moduleNameMapper: {
+    '^trystero$': require.resolve('trystero'),
     '^@gravllift/halo-helpers$':
       '<rootDir>/../../libs/halo-helpers/src/index.ts',
     '^@gravllift/utilities$': '<rootDir>/../../libs/utilities/src/index.ts',
