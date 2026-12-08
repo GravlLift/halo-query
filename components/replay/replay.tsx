@@ -466,18 +466,25 @@ export default function Replay({
         <Splitter.RootProvider value={splitter} minW={0} minH={0} gap={2}>
           <Splitter.Panel id="replay" position="relative" minW={0} minH={0}>
             <Grid
-              templateColumns={`${feedVisible ? '300px' : '20px'} minmax(0, 1fr)`}
+              templateColumns={`${feedVisible ? 'minmax(0, 300px)' : '20px'} minmax(0, 1fr)`}
               columnGap={3}
               h="100%"
               minH={0}
             >
-              <Box display="flex" flexDirection="row" h="100%" minH={0}>
+              <Box
+                display="flex"
+                flexDirection="row"
+                h="100%"
+                minW={0}
+                maxW="100%"
+                minH={0}
+              >
                 <Box
                   display={feedVisible ? 'block' : 'none'}
-                  flexShrink={0}
+                  flex="0 1 280px"
+                  minW={0}
                   minH={0}
                   bg="black.800"
-                  width="280px"
                 >
                   <EventFeed
                     entries={replay.eventFeed ?? replay.killFeed}
@@ -526,6 +533,7 @@ export default function Replay({
                 h="100%"
                 minW={0}
                 minH={0}
+                overflow="hidden"
               >
                 <Box position="absolute" inset={0}>
                   <MiniMap
