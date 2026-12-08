@@ -19,6 +19,7 @@ import {
   Cpu,
   Pause,
   Play,
+  Users,
   Video,
   X,
 } from 'lucide-react';
@@ -104,6 +105,7 @@ export default function Replay({
   const [speed, setSpeed] = useState(1);
   const [hover, setHover] = useState<{ px: number; timeMs: number }>();
   const [feedVisible, setFeedVisible] = useState(true);
+  const [cardsVisible, setCardsVisible] = useState(true);
   const [aligning, setAligning] = useState(false);
   const [mediaHintDismissed, setMediaHintDismissed, mediaHintReady] =
     useLocalStorage('replay.mediaHintDismissed', false);
@@ -510,19 +512,23 @@ export default function Replay({
                 </chakra.button>
               </Box>
               <Grid
-                templateColumns={`auto minmax(0, 1fr) auto`}
+                templateColumns={
+                  cardsVisible ? `auto minmax(0, 1fr) auto` : 'minmax(0, 1fr)'
+                }
                 columnGap={3}
                 h="100%"
                 minH={0}
               >
-                <TeamPanel
-                  players={leftPlayers}
-                  replay={replay}
-                  points={points}
-                  timeMs={timeMs}
-                  color={teamColorOf(leftTeam)}
-                  side="left"
-                />
+                {cardsVisible && (
+                  <TeamPanel
+                    players={leftPlayers}
+                    replay={replay}
+                    points={points}
+                    timeMs={timeMs}
+                    color={teamColorOf(leftTeam)}
+                    side="left"
+                  />
+                )}
                 <HStack
                   data-testid="replay-map-container"
                   position="relative"
@@ -540,7 +546,24 @@ export default function Replay({
                     gap={4}
                     flexShrink={0}
                     fontVariantNumeric="tabular-nums"
+                    position="relative"
                   >
+                    <Button
+                      size="xs"
+                      variant={cardsVisible ? 'subtle' : 'outline'}
+                      position="absolute"
+                      left={0}
+                      aria-label={
+                        cardsVisible ? 'Hide player cards' : 'Show player cards'
+                      }
+                      aria-pressed={cardsVisible}
+                      title={
+                        cardsVisible ? 'Hide player cards' : 'Show player cards'
+                      }
+                      onClick={() => setCardsVisible((v) => !v)}
+                    >
+                      <Users size={14} />
+                    </Button>
                     {scores.map((s, i) => (
                       <Fragment key={s.team ?? `slot${i}`}>
                         {i === clockIndex && gameClock && (
@@ -619,14 +642,16 @@ export default function Replay({
                     </Flex>
                   )}
                 </HStack>
-                <TeamPanel
-                  players={rightPlayers}
-                  replay={replay}
-                  points={points}
-                  timeMs={timeMs}
-                  color={teamColorOf(rightTeam)}
-                  side="right"
-                />
+                {cardsVisible && (
+                  <TeamPanel
+                    players={rightPlayers}
+                    replay={replay}
+                    points={points}
+                    timeMs={timeMs}
+                    color={teamColorOf(rightTeam)}
+                    side="right"
+                  />
+                )}
               </Grid>
               {mediaCollapsed && mediaHintReady && !mediaHintDismissed && (
                 <Flex

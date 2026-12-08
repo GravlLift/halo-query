@@ -78,9 +78,10 @@ test('builds a provisional feed from gameplay kills before highlights arrive', (
   );
   assert.equal(entries[1].killer?.gamertag, 'Killer');
   assert.equal(entries[1].victim?.gamertag, 'Victim');
-  assert.equal(entries[1].killerDamagePercent, 70);
+  // The film's own percentages are ignored; there is no damage to reconstruct.
+  assert.equal(entries[1].killerDamagePercent, undefined);
   assert.deepEqual(entries[1].damageAssists, [
-    { xuid: 'assist', gamertag: 'Assist', team: 0, damagePercent: 30 },
+    { xuid: 'assist', gamertag: 'Assist', team: 0 },
   ]);
 });
 
@@ -109,7 +110,6 @@ test('reconciles gameplay kills with highlights without duplicating entries', ()
   assert.equal(final[0].timeMs, provisional[0].timeMs);
   assert.equal(final[0].killer?.xuid, provisional[0].killer?.xuid);
   assert.equal(final[0].victim?.xuid, provisional[0].victim?.xuid);
-  assert.equal(final[0].killerDamagePercent, 100);
 });
 
 test('preserves a gameplay kill when its highlights differ by one game tick', () => {
@@ -148,8 +148,7 @@ test('preserves a gameplay kill when its highlights differ by one game tick', ()
   );
   assert.deepEqual(final, provisional);
   assert.equal(final.length, 1);
-  assert.equal(final[0].killerDamagePercent, 23);
-  assert.equal(final[0].damageAssists[0].damagePercent, 76);
+  assert.equal(final[0].damageAssists[0].xuid, 'assist');
 });
 
 test('prefers confirmed pairs over closer highlights from simultaneous kills', () => {
@@ -179,14 +178,10 @@ test('prefers confirmed pairs over closer highlights from simultaneous kills', (
     ],
   );
   assert.deepEqual(
-    entries.map((entry) => [
-      entry.killer?.xuid,
-      entry.victim?.xuid,
-      entry.killerDamagePercent,
-    ]),
+    entries.map((entry) => [entry.killer?.xuid, entry.victim?.xuid]),
     [
-      ['first', 'first-victim', 23],
-      ['second', 'second-victim', 90],
+      ['first', 'first-victim'],
+      ['second', 'second-victim'],
     ],
   );
 });
@@ -233,7 +228,7 @@ test('pairs the closest highlights without reusing deaths and retains unmatched 
   );
 });
 
-test('lists damage contributors without inventing their percentage shares', () => {
+test('shares damage among the killer and same-team contributors', () => {
   const entries = buildKillFeed(
     [event('kill', 'killer', 10000), event('death', 'victim', 10000)],
     {
@@ -255,15 +250,13 @@ test('lists damage contributors without inventing their percentage shares', () =
     ],
   );
   assert.equal(entries[0].timeMs, 10500);
-  assert.deepEqual(
-    entries[0].damageAssists.map((player) => player.xuid),
-    ['assist'],
-  );
-  assert.equal(entries[0].killerDamagePercent, undefined);
-  assert.equal(entries[0].damageAssists[0].damagePercent, undefined);
+  assert.deepEqual(entries[0].damageAssists, [
+    { xuid: 'assist', gamertag: 'assist', team: 0, damagePercent: 67 },
+  ]);
+  assert.equal(entries[0].killerDamagePercent, 33);
 });
 
-test('leaves all damage percentages unknown when no killer damage was recorded', () => {
+test('gives recorded contributors the whole share when the killer dealt none', () => {
   const [entry] = buildKillFeed(
     [event('kill', 'killer', 10000), event('death', 'victim', 10000)],
     {
@@ -276,26 +269,34 @@ test('leaves all damage percentages unknown when no killer damage was recorded',
     [{ timeMs: 9000, victimSlot: 2, attackerSlot: 3, magnitude: 2 }],
   );
   assert.equal(entry.killerDamagePercent, undefined);
-  assert.equal(entry.damageAssists[0].damagePercent, undefined);
+  assert.equal(entry.damageAssists[0].damagePercent, 100);
 });
 
-test('does not infer damage percentages from partial damage logs', () => {
+test('rounds damage shares so they sum to 100', () => {
   const [entry] = buildKillFeed(
     [event('kill', 'killer', 10000), event('death', 'victim', 10000)],
     {
       actors: [
         actor('killer', 1, 0),
         actor('victim', 2, 1, 10000),
-        actor('assist', 3, 0),
+        actor('first', 3, 0),
+        actor('second', 4, 0),
       ],
     },
     [
-      { timeMs: 9000, victimSlot: 2, attackerSlot: 1, magnitude: 0.001 },
-      { timeMs: 9000, victimSlot: 2, attackerSlot: 3, magnitude: 10 },
+      { timeMs: 9000, victimSlot: 2, attackerSlot: 1, magnitude: 1 },
+      { timeMs: 9000, victimSlot: 2, attackerSlot: 3, magnitude: 1 },
+      { timeMs: 9000, victimSlot: 2, attackerSlot: 4, magnitude: 1 },
     ],
   );
-  assert.equal(entry.killerDamagePercent, undefined);
-  assert.equal(entry.damageAssists[0].damagePercent, undefined);
+  assert.equal(
+    (entry.killerDamagePercent ?? 0) +
+      entry.damageAssists.reduce(
+        (sum, assist) => sum + (assist.damagePercent ?? 0),
+        0,
+      ),
+    100,
+  );
 });
 
 test('shares recorded damage among the killer and multiple contributors', () => {
@@ -315,14 +316,17 @@ test('shares recorded damage among the killer and multiple contributors', () => 
       { timeMs: 9000, victimSlot: 2, attackerSlot: 4, magnitude: 2 },
     ],
   );
-  assert.equal(entry.killerDamagePercent, undefined);
+  assert.equal(entry.killerDamagePercent, 50);
   assert.deepEqual(
-    entry.damageAssists.map((player) => player.xuid),
-    ['first', 'second'],
+    entry.damageAssists.map((player) => [player.xuid, player.damagePercent]),
+    [
+      ['first', 30],
+      ['second', 20],
+    ],
   );
 });
 
-test('uses exact event shares and ignores damage before the latest full vitality reset', () => {
+test('reconstructs exact-kill shares and ignores damage before the latest full vitality reset', () => {
   const [entry] = buildKillFeed(
     [event('kill', 'killer', 10000), event('death', 'victim', 10000)],
     {
@@ -359,6 +363,8 @@ test('uses exact event shares and ignores damage before the latest full vitality
     [
       { timeMs: 5000, victimSlot: 2, attackerSlot: 5, magnitude: 20 },
       { timeMs: 9000, victimSlot: 2, attackerSlot: 4, magnitude: 2 },
+      { timeMs: 9200, victimSlot: 2, attackerSlot: 3, magnitude: 2 },
+      { timeMs: 9500, victimSlot: 2, attackerSlot: 1, magnitude: 6 },
     ],
     [
       {
@@ -377,14 +383,14 @@ test('uses exact event shares and ignores damage before the latest full vitality
     ],
   );
   assert.equal(entry.timeMs, 10500);
-  assert.equal(entry.killerDamagePercent, 61);
+  assert.equal(entry.killerDamagePercent, 60);
   assert.deepEqual(entry.damageAssists, [
-    { xuid: 'assist', gamertag: 'assist', team: 0, damagePercent: 39 },
-    { xuid: 'other', gamertag: 'other', team: 0 },
+    { xuid: 'assist', gamertag: 'assist', team: 0, damagePercent: 20 },
+    { xuid: 'other', gamertag: 'other', team: 0, damagePercent: 20 },
   ]);
 });
 
-test('does not assign a share to an additional damage contributor', () => {
+test('assigns a share to a damage contributor the film did not name', () => {
   const [entry] = buildKillFeed(
     [event('kill', 'killer', 10000), event('death', 'victim', 10000)],
     {
@@ -414,8 +420,8 @@ test('does not assign a share to an additional damage contributor', () => {
     ],
   );
   assert.deepEqual(entry.damageAssists, [
-    { xuid: 'assist', gamertag: 'assist', team: 0, damagePercent: 30 },
-    { xuid: 'other', gamertag: 'other', team: 0 },
+    { xuid: 'assist', gamertag: 'assist', team: 0 },
+    { xuid: 'other', gamertag: 'other', team: 0, damagePercent: 100 },
   ]);
 });
 
@@ -466,12 +472,12 @@ test('reads extra assistants from the film-learned PlayerGameEvent type', () => 
     ],
   );
   assert.deepEqual(entry.damageAssists, [
-    { xuid: 'assist', gamertag: 'assist', team: 0, damagePercent: 30 },
+    { xuid: 'assist', gamertag: 'assist', team: 0 },
     { xuid: 'extra', gamertag: 'extra', team: 0 },
   ]);
 });
 
-test('does not expose the per-film assistant-share constant when no assister is recorded', () => {
+test('ignores the per-film assistant-share constant when no assister is recorded', () => {
   const [entry] = buildKillFeed(
     [event('kill', 'killer', 10000), event('death', 'victim', 10000)],
     { actors: [actor('killer', 1, 0), actor('victim', 2, 1)] },
@@ -490,6 +496,6 @@ test('does not expose the per-film assistant-share constant when no assister is 
       { playerIndex: 1, xuid: 'victim', gamertag: 'victim' },
     ],
   );
-  assert.equal(entry.killerDamagePercent, 100);
+  assert.equal(entry.killerDamagePercent, undefined);
   assert.deepEqual(entry.damageAssists, []);
 });

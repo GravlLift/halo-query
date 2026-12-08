@@ -14,7 +14,7 @@ function damagePercent(percent: number | undefined) {
   return percent === undefined ? null : (
     <Text
       as="span"
-      title="Raw killer and named-assister percentages from the film's PlayerKilledEvent. Other recorded damage contributors have no reported share here."
+      title="Share of the damage the victim took since last at full health and shields, reconstructed from the film's hit events."
       whiteSpace="nowrap"
     >
       {' '}

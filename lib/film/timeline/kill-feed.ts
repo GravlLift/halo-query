@@ -35,8 +35,7 @@ interface ResolvedKillEvent {
   assisterIndex?: number;
   killer: KillFeedPlayer;
   victim: KillFeedPlayer;
-  assister?: KillFeedDamageDealer;
-  killerDamagePercent?: number;
+  assister?: KillFeedPlayer;
 }
 
 function hasRecipient(event: PlayerGameEvent, playerIndex: number): boolean {
@@ -75,14 +74,20 @@ function learnAssistantEventType(
     : undefined;
 }
 
-function recordedDamageContributors(
+interface DamageDealt {
+  player: KillFeedPlayer;
+  magnitude: number;
+}
+
+// Damage dealt to the victim since they were last at full health and shields.
+function damageDealt(
   victim: KillFeedPlayer,
   killer: KillFeedPlayer,
   timeMs: number,
   positions: Pick<LinkedFilmPositions, 'actors'> &
     Partial<Pick<LinkedFilmPositions, 'tracks'>>,
   damageEvents: readonly DamageEvent[],
-): KillFeedPlayer[] {
+): Map<string, DamageDealt> {
   const victimActor = positions.actors.find(
     (actor) => actor.xuid === victim.xuid,
   );
@@ -94,7 +99,8 @@ function recordedDamageContributors(
         item.endMs <= timeMs + 3000,
     )
     .sort((a, b) => Math.abs(a.endMs - timeMs) - Math.abs(b.endMs - timeMs))[0];
-  if (!life) return [];
+  const dealt = new Map<string, DamageDealt>();
+  if (!life) return dealt;
 
   let damageStartMs = life.startMs;
   const victimTrack = positions.tracks?.find(
@@ -116,7 +122,6 @@ function recordedDamageContributors(
     }
   }
 
-  const contributors = new Map<string, KillFeedPlayer>();
   for (const damage of damageEvents) {
     if (
       damage.victimSlot !== life.slot ||
@@ -139,17 +144,50 @@ function recordedDamageContributors(
     if (
       !actor?.xuid ||
       actor.xuid === victim.xuid ||
-      actor.xuid === killer.xuid ||
-      (killer.team !== undefined && actor.team !== killer.team)
+      (actor.xuid !== killer.xuid &&
+        killer.team !== undefined &&
+        actor.team !== killer.team)
     )
       continue;
-    contributors.set(actor.xuid, {
-      xuid: actor.xuid,
-      gamertag: actor.gamertag,
-      team: actor.team,
+    const previous = dealt.get(actor.xuid);
+    dealt.set(actor.xuid, {
+      player: previous?.player ?? {
+        xuid: actor.xuid,
+        gamertag: actor.gamertag,
+        team: actor.team,
+      },
+      magnitude: (previous?.magnitude ?? 0) + damage.magnitude,
     });
   }
-  return [...contributors.values()];
+  return dealt;
+}
+
+// Whole-number shares that sum to exactly 100 (largest remainder).
+function damageShares(dealt: Map<string, DamageDealt>): Map<string, number> {
+  const total = [...dealt.values()].reduce(
+    (sum, { magnitude }) => sum + magnitude,
+    0,
+  );
+  if (total <= 0) return new Map();
+  const exact = [...dealt].map(([xuid, { magnitude }]) => {
+    const percent = (100 * magnitude) / total;
+    return { xuid, floor: Math.floor(percent), rest: percent % 1 };
+  });
+  let remaining = 100 - exact.reduce((sum, { floor }) => sum + floor, 0);
+  for (const share of [...exact].sort((a, b) => b.rest - a.rest)) {
+    if (remaining <= 0) break;
+    share.floor++;
+    remaining--;
+  }
+  return new Map(exact.map(({ xuid, floor }) => [xuid, floor]));
+}
+
+function withShare(
+  player: KillFeedPlayer,
+  shares: Map<string, number>,
+): KillFeedDamageDealer {
+  const damagePercent = shares.get(player.xuid);
+  return damagePercent === undefined ? player : { ...player, damagePercent };
 }
 
 export function buildKillFeed(
@@ -190,10 +228,7 @@ export function buildKillFeed(
       assistant &&
       assistant.xuid !== killer.xuid &&
       assistant.xuid !== victim.xuid
-        ? {
-            ...playerForXuid(assistant.xuid, assistant.gamertag),
-            damagePercent: event.assisterDamagePercent,
-          }
+        ? playerForXuid(assistant.xuid, assistant.gamertag)
         : undefined;
     resolvedKillEvents.push({
       timeMs: event.timeMs,
@@ -203,7 +238,6 @@ export function buildKillFeed(
       killer: playerForXuid(killer.xuid, killer.gamertag),
       victim: playerForXuid(victim.xuid, victim.gamertag),
       assister,
-      killerDamagePercent: event.killerDamagePercent,
     });
   }
   const offset = positions.highlightClockOffsetMs ?? 0;
@@ -282,6 +316,14 @@ export function buildKillFeed(
     const killer = kill && player(kill);
     const victim = death && player(death);
     if (exact) {
+      const dealt = damageDealt(
+        exact.victim,
+        exact.killer,
+        exact.timeMs,
+        positions,
+        damageEvents,
+      );
+      const shares = damageShares(dealt);
       const damageAssists = new Map<string, KillFeedDamageDealer>();
       if (exact.assister) {
         damageAssists.set(exact.assister.xuid, exact.assister);
@@ -316,89 +358,45 @@ export function buildKillFeed(
           }
         }
       }
-      for (const contributor of recordedDamageContributors(
-        exact.victim,
-        exact.killer,
-        exact.timeMs,
-        positions,
-        damageEvents,
-      )) {
-        if (!damageAssists.has(contributor.xuid)) {
-          damageAssists.set(contributor.xuid, contributor);
+      for (const [xuid, { player }] of dealt) {
+        if (xuid !== exact.killer.xuid && !damageAssists.has(xuid)) {
+          damageAssists.set(xuid, player);
         }
       }
       return {
         timeMs: replayTime,
         killer: exact.killer,
-        killerDamagePercent: exact.killerDamagePercent,
+        killerDamagePercent: shares.get(exact.killer.xuid),
         victim: exact.victim,
-        damageAssists: [...damageAssists.values()],
+        damageAssists: [...damageAssists.values()].map((assist) =>
+          withShare(assist, shares),
+        ),
       };
     }
-    const victimActor = positions.actors.find(
-      (actor) => actor.xuid === victim?.xuid,
-    );
-    const life = victimActor?.lives
-      .filter(
-        (item) =>
-          item.startMs <= replayTime &&
-          item.endMs >= replayTime - 1500 &&
-          item.endMs <= replayTime + 3000,
-      )
-      .sort(
-        (a, b) =>
-          Math.abs(a.endMs - replayTime) - Math.abs(b.endMs - replayTime),
-      )[0];
-    const damageByPlayer = new Map<
-      string,
-      { player: KillFeedPlayer; magnitude: number }
-    >();
-    if (life && killer) {
-      for (const damage of damageEvents) {
-        if (
-          damage.victimSlot !== life.slot ||
-          damage.magnitude <= 0 ||
-          damage.timeMs < life.startMs ||
-          damage.timeMs > replayTime ||
-          damage.attackerSlot === undefined
-        )
-          continue;
-        const actor = positions.actors.find(
-          (candidate) =>
-            candidate.xuid &&
-            candidate.lives.some(
-              (attackerLife) =>
-                attackerLife.slot === damage.attackerSlot &&
-                damage.timeMs >= attackerLife.startMs - 500 &&
-                damage.timeMs <= attackerLife.endMs + 500,
-            ),
-        );
-        if (
-          !actor?.xuid ||
-          actor.xuid === victim?.xuid ||
-          (actor.xuid !== killer.xuid &&
-            killer.team !== undefined &&
-            actor.team !== killer.team)
-        )
-          continue;
-        const gamertag =
-          actor.gamertag ||
-          events.find((event) => event.xuid === actor.xuid && event.gamertag)
-            ?.gamertag;
-        const previous = damageByPlayer.get(actor.xuid);
-        damageByPlayer.set(actor.xuid, {
-          player: { xuid: actor.xuid, gamertag, team: actor.team },
-          magnitude: (previous?.magnitude ?? 0) + damage.magnitude,
-        });
-      }
-    }
+    const dealt =
+      killer && victim
+        ? damageDealt(victim, killer, replayTime, positions, damageEvents)
+        : new Map<string, DamageDealt>();
+    const shares = damageShares(dealt);
     return {
       timeMs: replayTime,
       killer,
+      killerDamagePercent: killer && shares.get(killer.xuid),
       victim,
-      damageAssists: [...damageByPlayer.values()]
-        .filter((dealer) => dealer.player.xuid !== killer?.xuid)
-        .map((dealer) => dealer.player),
+      damageAssists: [...dealt]
+        .filter(([xuid]) => xuid !== killer?.xuid)
+        .map(([xuid, { player }]) =>
+          withShare(
+            {
+              ...player,
+              gamertag:
+                player.gamertag ||
+                events.find((event) => event.xuid === xuid && event.gamertag)
+                  ?.gamertag,
+            },
+            shares,
+          ),
+        ),
     };
   };
   return [
