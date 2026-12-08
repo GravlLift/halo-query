@@ -119,7 +119,11 @@ export default function Replay({
   const [mediaHintDismissed, setMediaHintDismissed, mediaHintReady] =
     useLocalStorage('replay.mediaHintDismissed', false);
   const mediaPanelSizeRef = useRef(MEDIA_PANEL_DEFAULT_SIZE);
-  const splitterPointerRef = useRef<{ x: number; y: number; dragged: boolean }>();
+  const splitterPointerRef = useRef<{
+    x: number;
+    y: number;
+    dragged: boolean;
+  }>();
   const splitter = useSplitter({
     panels: [
       { id: 'replay', minSize: 40 },
@@ -745,8 +749,8 @@ export default function Replay({
                     aria-label="Media panel feature"
                   >
                     <Text fontSize="sm">
-                      Add gameplay footage to watch alongside the replay.
-                      Click to open the media panel.
+                      Add gameplay footage to watch alongside the replay. Click
+                      to open the media panel.
                     </Text>
                     <Button
                       size="xs"
