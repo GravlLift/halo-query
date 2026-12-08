@@ -437,6 +437,59 @@ describe('FilmData replay boundary', () => {
     assert.ok('type' in replay.eventFeed[0]);
   });
 
+  it('preserves medals through serialization, merges kill awards and excludes future awards', async () => {
+    const data = sampleData();
+    data.medalNames = {
+      0: 'Double Kill',
+      9: 'Killing Spree',
+      10: 'Killing Frenzy',
+    };
+    data.clock.highlightZero = 6;
+    data.players.push({
+      id: 9,
+      kind: { human: { xuid: '2533274800000009', gamertag: 'Killer' } },
+      team: 0,
+      present_at_start: true,
+    });
+    data.kills = [{ tick: 30, kill: { victim: 7, killer: 9, suicide: false } }];
+    data.highlights = [
+      {
+        tick: 30,
+        xuid: '2533274800000009',
+        gamertag: 'Killer',
+        kind: { medal: 0 },
+      },
+      {
+        tick: 33,
+        xuid: '2533274800000000',
+        gamertag: 'Spartan',
+        kind: { medal: 9 },
+      },
+      {
+        tick: 45,
+        xuid: '2533274800000000',
+        gamertag: 'Spartan',
+        kind: { medal: 10 },
+      },
+    ];
+    const decoded = await decodeFilmData(data, match, undefined, 600, true);
+    const replay = createMatchReplay(JSON.parse(JSON.stringify(decoded)));
+    assert.deepEqual(
+      replay.eventFeed.map((entry) => entry.timeMs),
+      [500, 550],
+    );
+    assert.deepEqual(
+      replay.eventFeed[0].medals?.map((award) => award.id),
+      [0],
+    );
+    assert.equal(replay.eventFeed[0].medals?.[0].player.gamertag, 'Killer');
+    assert.equal(replay.eventFeed[0].medals?.[0].name, 'Double Kill');
+    assert.equal(replay.eventFeed[1].medals?.[0].name, 'Killing Spree');
+    assert.ok('type' in replay.eventFeed[1]);
+    assert.equal(replay.eventFeed[1].type, 'medal');
+    assert.equal(replay.killFeed.length, 1);
+  });
+
   it('uses recorded Strongholds ownership changes when capture counters are unavailable', async () => {
     const data = sampleData();
     data.coordinates = {
@@ -622,6 +675,9 @@ describe(
       const wasm = await import(pathToFileURL(wasmPath).href);
       wasm.initSync({ module: readFileSync(wasmBytes) });
       const fromWasm: FilmData = JSON.parse(wasm.parse_film(chunks));
+      assert.equal(fromWasm.medalNames?.[0], 'Double Kill');
+      assert.equal(fromWasm.medalNames?.[92], 'Pancake');
+      assert.equal(fromWasm.medalNames?.[140], 'Shot Caller');
       const camoLife = fromWasm.lives.find((life) => life.entity === 33);
       assert.ok(camoLife?.camo_ends?.includes(14168));
       const projected = projectFilmData(fromWasm).positions;
@@ -649,6 +705,14 @@ describe(
       assert.ok(
         replay.killFeed.length > 0,
         `WASM parsed ${fromWasm.kills.length} kills and ${fromWasm.highlights.length} highlights but produced no feed rows`,
+      );
+      const doubleKills = replay.eventFeed.filter((entry) =>
+        entry.medals?.some((award) => award.id === 0),
+      );
+      assert.ok(doubleKills.length > 0);
+      assert.ok(
+        doubleKills.every((entry) => !('type' in entry)),
+        `${doubleKills.filter((entry) => 'type' in entry).length} Double Kills were not merged with their kill rows`,
       );
     });
   },

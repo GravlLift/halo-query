@@ -27,6 +27,7 @@ export type {
 export type { PlayerStatSnapshot } from './timeline/player-stats';
 export type { KillFeedEntry, KillFeedPlayer } from './timeline/kill-feed';
 export type { ObjectiveFeedEntry } from './film-objectives';
+export type { EventFeedEntry, FeedMedal } from './timeline/event-feed';
 export type { ZoneState } from './timeline/zone-state';
 export type { HillState, HillTeamProgress } from './timeline/hill-state';
 export type {

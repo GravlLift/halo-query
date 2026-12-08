@@ -42,6 +42,7 @@ import { createReplayDecoder } from './replay-decoder';
 import { MediaPanel } from './media/media-panel';
 import { AssetKind } from 'halo-infinite-api';
 import { loadMapVariantBytes } from '../../lib/film/map-variant-assets';
+import { loadMedalAssets, type MedalAssets } from '../../lib/medals';
 
 const MEDIA_PANEL_ID = 'media';
 const MEDIA_PANEL_DEFAULT_SIZE = 25;
@@ -67,6 +68,33 @@ export default function Replay({
   const { haloInfiniteClient } = useApiClients();
   const teamColors = useTeamPresets().map((t) => t.color);
   const [state, setState] = useState<LoadState>({ status: 'idle' });
+  const [medalAssets, setMedalAssets] = useState<MedalAssets>();
+  const hasMedals =
+    state.status === 'ready' &&
+    state.replay.eventFeed?.some((entry) => entry.medals?.length);
+  useEffect(() => {
+    if (!hasMedals) return;
+    const controller = new AbortController();
+    let imageUrl: string | undefined;
+    loadMedalAssets(haloInfiniteClient, controller.signal)
+      .then((assets) => {
+        if (controller.signal.aborted) {
+          URL.revokeObjectURL(assets.imageUrl);
+          return;
+        }
+        imageUrl = assets.imageUrl;
+        setMedalAssets(assets);
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted)
+          console.warn('Could not load medal icons', error);
+      });
+    return () => {
+      controller.abort();
+      if (imageUrl) URL.revokeObjectURL(imageUrl);
+      setMedalAssets(undefined);
+    };
+  }, [haloInfiniteClient, hasMedals]);
   const [timeMs, setTimeMs] = useState(0);
   const timeRef = useRef(timeMs);
   const [filmEndMs, setFilmEndMs] = useState(0);
@@ -442,6 +470,7 @@ export default function Replay({
                 >
                   <EventFeed
                     entries={replay.eventFeed ?? replay.killFeed}
+                    medalAssets={medalAssets}
                     timeMs={timeMs}
                     teamColors={teamColors}
                     visible={feedVisible}

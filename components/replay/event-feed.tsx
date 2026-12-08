@@ -1,13 +1,9 @@
 import { Box, Flex, Text } from '@chakra-ui/react';
-import type {
-  KillFeedEntry,
-  KillFeedPlayer,
-  ObjectiveFeedEntry,
-} from '../../lib/film';
+import type { EventFeedEntry, KillFeedPlayer } from '../../lib/film';
+import type { MedalAssets } from '../../lib/medals';
+import { Medal } from 'lucide-react';
 import { teamNames } from '../../lib/team-names';
 import { memo, useEffect, useRef, useState } from 'react';
-
-type EventFeedEntry = KillFeedEntry | ObjectiveFeedEntry;
 
 function formatTime(ms: number) {
   const seconds = Math.max(0, Math.floor(ms / 1000));
@@ -34,6 +30,7 @@ const KillFeedRow = memo(
     active,
     occurred,
     teamColors,
+    medalAssets,
     onSeek,
   }: {
     entry: EventFeedEntry;
@@ -41,6 +38,7 @@ const KillFeedRow = memo(
     active: boolean;
     occurred: boolean;
     teamColors: string[];
+    medalAssets?: MedalAssets;
     onSeek: (timeMs: number) => void;
   }) {
     const name = (player: KillFeedPlayer | undefined, fallback: string) => (
@@ -89,7 +87,7 @@ const KillFeedRow = memo(
           <Box>
             {'type' in entry ? (
               <>
-                {entry.player ? (
+                {entry.type === 'medal' || entry.player ? (
                   name(entry.player, 'Unknown player')
                 ) : (
                   <Text
@@ -105,7 +103,7 @@ const KillFeedRow = memo(
                       : 'Unknown player'}
                   </Text>
                 )}{' '}
-                {entry.action}
+                {entry.type === 'objective' ? entry.action : null}
               </>
             ) : (
               <>
@@ -113,6 +111,47 @@ const KillFeedRow = memo(
                 {damagePercent(entry.killerDamagePercent)}{' '}
                 <Text as="span">→</Text> {name(entry.victim, 'Unknown victim')}
               </>
+            )}
+            {!!entry.medals?.length && (
+              <Flex
+                as="span"
+                display="inline-flex"
+                flexWrap="wrap"
+                gap={1}
+                ml={1}
+                verticalAlign="middle"
+              >
+                {entry.medals.map((award, medalIndex) => {
+                  const metadata = award.name
+                    ? medalAssets?.medals.get(award.name)
+                    : undefined;
+                  const label = `${award.player.gamertag || award.player.xuid}: ${metadata?.name.value ?? award.name ?? `Medal ${award.id}`}`;
+                  return (
+                    <span
+                      key={`${award.player.xuid}:${award.id}:${medalIndex}`}
+                      role="img"
+                      aria-label={label}
+                      title={`${label}${metadata ? ` - ${metadata.description.value}` : ''}`}
+                      style={{
+                        display: 'inline-block',
+                        flexShrink: 0,
+                        width: 24,
+                        height: 24,
+                        ...(metadata && medalAssets
+                          ? {
+                              backgroundImage: `url("${medalAssets.imageUrl}")`,
+                              backgroundRepeat: 'no-repeat',
+                              backgroundSize: `${medalAssets.columns * 24}px auto`,
+                              backgroundPosition: `${-(metadata.spriteIndex % medalAssets.columns) * 24}px ${-Math.floor(metadata.spriteIndex / medalAssets.columns) * 24}px`,
+                            }
+                          : {}),
+                      }}
+                    >
+                      {(!metadata || !medalAssets) && <Medal size={24} />}
+                    </span>
+                  );
+                })}
+              </Flex>
             )}
           </Box>
         </Flex>
@@ -134,6 +173,7 @@ const KillFeedRow = memo(
     previous.index === next.index &&
     previous.active === next.active &&
     previous.occurred === next.occurred &&
+    previous.medalAssets === next.medalAssets &&
     previous.onSeek === next.onSeek &&
     previous.teamColors.length === next.teamColors.length &&
     previous.teamColors.every(
@@ -146,12 +186,14 @@ export function EventFeed({
   timeMs,
   teamColors,
   visible,
+  medalAssets,
   onSeek,
 }: {
   entries: EventFeedEntry[];
   timeMs: number;
   teamColors: string[];
   visible: boolean;
+  medalAssets?: MedalAssets;
   onSeek: (timeMs: number) => void;
 }) {
   let activeIndex = -1;
@@ -168,6 +210,7 @@ export function EventFeed({
       activeIndex={activeIndex}
       teamColors={teamColors}
       visible={visible}
+      medalAssets={medalAssets}
       onSeek={onSeek}
     />
   );
@@ -179,12 +222,14 @@ const EventFeedContent = memo(
     activeIndex,
     teamColors,
     visible,
+    medalAssets,
     onSeek,
   }: {
     entries: EventFeedEntry[];
     activeIndex: number;
     teamColors: string[];
     visible: boolean;
+    medalAssets?: MedalAssets;
     onSeek: (timeMs: number) => void;
   }) {
     const [autoScroll, setAutoScroll] = useState(true);
@@ -258,6 +303,7 @@ const EventFeedContent = memo(
                 }
                 occurred={index <= activeIndex}
                 teamColors={teamColors}
+                medalAssets={medalAssets}
                 onSeek={onSeek}
               />
             ))
@@ -270,6 +316,7 @@ const EventFeedContent = memo(
     previous.entries === next.entries &&
     previous.activeIndex === next.activeIndex &&
     previous.visible === next.visible &&
+    previous.medalAssets === next.medalAssets &&
     previous.onSeek === next.onSeek &&
     previous.teamColors.length === next.teamColors.length &&
     previous.teamColors.every(

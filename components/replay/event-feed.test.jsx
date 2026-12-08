@@ -50,7 +50,12 @@ async function setup() {
     damageAssists: [],
   }));
   const onSeek = jest.fn();
-  const render = (timeMs, teamColors = ['blue', 'red'], seek = onSeek) =>
+  const render = (
+    timeMs,
+    teamColors = ['blue', 'red'],
+    seek = onSeek,
+    medalAssets,
+  ) =>
     act(async () =>
       root.render(
         <EventFeed
@@ -58,6 +63,7 @@ async function setup() {
           timeMs={timeMs}
           teamColors={teamColors}
           visible
+          medalAssets={medalAssets}
           onSeek={seek}
         />,
       ),
@@ -137,7 +143,9 @@ it('highlights all events at the active timestamp without grouping nearby events
       ),
     ).toEqual(['1', '2']);
     for (const index of [1, 2]) {
-      act(() => feed.container.querySelector(`[data-feed-index="${index}"]`).click());
+      act(() =>
+        feed.container.querySelector(`[data-feed-index="${index}"]`).click(),
+      );
       expect(feed.onSeek).toHaveBeenLastCalledWith(200);
     }
     await feed.render(250);
@@ -171,6 +179,83 @@ it('renders objective events alongside kills and seeks to them', async () => {
     expect(feed.container.textContent).toContain('Killer0');
     act(() => feed.container.querySelector('[data-feed-index="1"]').click());
     expect(feed.onSeek).toHaveBeenLastCalledWith(125);
+  } finally {
+    feed.cleanup();
+  }
+});
+
+it('renders cropped medal icons on event and standalone rows with recipient tooltips', async () => {
+  const feed = await setup();
+  try {
+    const player = feed.entries[0].killer;
+    feed.entries[0].medals = [
+      { id: 0, name: 'Double Kill', player },
+      { id: 140, name: 'Shot Caller', player },
+    ];
+    feed.entries.splice(1, 0, {
+      type: 'medal',
+      timeMs: 125,
+      player,
+      medals: [{ id: 999, player }],
+    });
+    const assets = {
+      imageUrl: 'blob:medals',
+      columns: 16,
+      medals: new Map([
+        [
+          'Double Kill',
+          {
+            spriteIndex: 64,
+            name: { value: 'Double Kill' },
+            description: { value: 'Kill two enemies in quick succession.' },
+          },
+        ],
+        [
+          'Shot Caller',
+          {
+            spriteIndex: 148,
+            name: { value: 'Shot Caller' },
+            description: { value: 'Headshot an enemy moments after marking them.' },
+          },
+        ],
+        [
+          'Pancake',
+          {
+            spriteIndex: 109,
+            name: { value: 'Pancake' },
+            description: { value: 'Flatten an enemy with a vehicle.' },
+          },
+        ],
+      ]),
+    };
+    await feed.render(150, ['blue', 'red'], feed.onSeek, assets);
+    const icon = feed.container.querySelector(
+      '[aria-label="Killer0: Double Kill"]',
+    );
+    expect(icon.style.backgroundImage).toContain('blob:medals');
+    expect(icon.style.backgroundPosition).toBe('0px -96px');
+    expect(icon.style.backgroundSize).toBe('384px auto');
+    expect(icon.title).toContain('Kill two enemies');
+    const shotCaller = feed.container.querySelector('[aria-label="Killer0: Shot Caller"]');
+    expect(shotCaller.style.backgroundPosition).toBe('-96px -216px');
+    expect(feed.container.querySelector('[aria-label="Killer0: Pancake"]')).toBeNull();
+    expect(
+      icon.closest('[data-feed-index]').getAttribute('data-feed-index'),
+    ).toBe('0');
+    const unknown = feed.container.querySelector(
+      '[aria-label="Killer0: Medal 999"]',
+    );
+    expect(unknown.querySelector('svg')).not.toBeNull();
+    act(() => unknown.closest('button').click());
+    expect(feed.onSeek).toHaveBeenLastCalledWith(125);
+    await feed.render(150, ['blue', 'red'], feed.onSeek, {
+      ...assets,
+      imageUrl: 'blob:new',
+    });
+    expect(
+      feed.container.querySelector('[aria-label="Killer0: Double Kill"]').style
+        .backgroundImage,
+    ).toContain('blob:new');
   } finally {
     feed.cleanup();
   }

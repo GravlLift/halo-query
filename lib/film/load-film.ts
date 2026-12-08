@@ -16,6 +16,7 @@ import type {
 import { buildPlayerStats } from './timeline/player-stats';
 import { createReplay } from './timeline/replay';
 import { buildKillFeed, type KillFeedEntry } from './timeline/kill-feed';
+import { buildEventFeed, type EventFeedEntry } from './timeline/event-feed';
 import { extractHillControl, type HillInput } from './timeline/hill-state';
 import {
   extractZoneCaptureSlots,
@@ -36,7 +37,6 @@ import { projectMapVariantObjectives } from './map-variant';
 import {
   projectObjectiveFeed,
   projectOddballTimeline,
-  type ObjectiveFeedEntry,
 } from './film-objectives';
 import { projectFlagTimeline } from './film-flags';
 import {
@@ -112,7 +112,7 @@ export interface MatchReplay extends Replay {
   firstSpawnMs?: number;
   projectiles: ReplayProjectile[];
   killFeed: KillFeedEntry[];
-  eventFeed: (KillFeedEntry | ObjectiveFeedEntry)[];
+  eventFeed: EventFeedEntry[];
   map: {
     /** Zones and spawns of the game mode, in film coordinates. */
     objectives: MapObjective[];
@@ -502,6 +502,13 @@ export async function decodeFilmData(
       positions,
       carries.timeline,
     ).filter((entry) => !partial || entry.timeMs <= endMs),
+    medalHighlights: highlightEvents.filter(
+      (event) =>
+        event.isMedal &&
+        (!partial ||
+          event.timeMs + (positions.highlightClockOffsetMs ?? 0) <= endMs),
+    ),
+    medalNames: data.medalNames,
     flights,
     metersToFilm,
     objectives,
@@ -530,6 +537,8 @@ export function createMatchReplay(data: ReplayBuildData): MatchReplay {
     gameClock,
     killFeed,
     objectiveFeed,
+    medalHighlights = [],
+    medalNames,
     flights,
     metersToFilm,
     objectives,
@@ -575,8 +584,17 @@ export function createMatchReplay(data: ReplayBuildData): MatchReplay {
     worldObjects: (timeMs: number) => worldObjectsAt(worldObjects, timeMs),
     firstSpawnMs,
     killFeed,
-    eventFeed: [...killFeed, ...objectiveFeed].sort(
-      (first, second) => first.timeMs - second.timeMs,
+    eventFeed: buildEventFeed(
+      killFeed,
+      objectiveFeed,
+      medalHighlights,
+      positions.actors.flatMap((actor) =>
+        actor.xuid
+          ? [{ xuid: actor.xuid, gamertag: actor.gamertag, team: actor.team }]
+          : [],
+      ),
+      positions.highlightClockOffsetMs,
+      medalNames,
     ),
     projectiles: flights.map((flight): ReplayProjectile => {
       const xuid =
