@@ -108,8 +108,8 @@ export default function Replay({
     useBreakpointValue({ base: true, md: false }, { ssr: false }) ?? false;
   const [feedVisible, setFeedVisible] = useState(!compact);
   const [cardsVisible, setCardsVisible] = useState(
-    // If screen starts larger than lg, show cards by default
-    useBreakpointValue({ base: false, lg: true }, { ssr: false }) ?? false,
+    // If screen starts larger than xl, show cards by default
+    useBreakpointValue({ base: false, xl: true }, { ssr: false }) ?? false,
   );
   const showCards = cardsVisible && !compact;
   const [leftPanel, setLeftPanel] = useState<HTMLDivElement | null>(null);
