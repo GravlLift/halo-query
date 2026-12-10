@@ -103,7 +103,7 @@ export interface ReplayProjectile {
 /** Shroud screens last this long after landing. */
 const SHROUD_DURATION_MS = 7000;
 /** Estimated from a screenshot of a placement; not read from game data. */
-const SHROUD_RADIUS_M = 3.5;
+const SHROUD_RADIUS_M = 2;
 
 /** A match replay: the film's timeline plus the static map information around it. */
 export interface MatchReplay extends Replay {
