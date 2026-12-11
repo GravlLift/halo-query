@@ -965,7 +965,6 @@ export default function Replay({
           </Text>
           <NativeSelect.Root size="xs" maxW="60px">
             <NativeSelect.Field
-              placeholder="Select option"
               value={speed}
               onChange={(e) => setSpeed(Number(e.currentTarget.value))}
               aria-label="Playback speed"

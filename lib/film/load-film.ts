@@ -8,6 +8,7 @@ import {
   GameVariantCategory,
   mapBackgroundFor,
   normalizedPerMeter,
+  weaponPadsFor,
 } from '@gravllift/halo-infinite-maps';
 import type {
   MapBackground,
@@ -513,7 +514,7 @@ export async function decodeFilmData(
     metersToFilm,
     objectives,
     mapId,
-    worldObjects: projectWorldObjects(data, positions),
+    worldObjects: projectWorldObjects(data, positions, weaponPadsFor(mapId)),
     worldZones,
   };
 }

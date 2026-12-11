@@ -472,7 +472,7 @@ describe('canonical world objects', () => {
     );
   });
 
-  it('shows snapshot-only camo until its recorded removal without stale duplicates', () => {
+  it('counts down to camo readiness across snapshots without stale duplicates', () => {
     const point = { x: -0.4 * 32768, y: 0.3 * 32768, z: null };
     const camo = { tag: tagId(0xe7be9f5c), position: point, from: 1200 };
     const tracks = projectWorldObjects(
@@ -486,8 +486,12 @@ describe('canonical world objects', () => {
           offset_y: 0,
           spawn_fit: null,
         },
-        worldObjects: [{ ...camo, removed: 2400 }],
-        camoPickups: [{ ...camo, removed: 2094 }],
+        worldObjects: [{ ...camo, removed: 4800 }],
+        camoPickups: [
+          { ...camo, removed: 2400 },
+          { ...camo, from: 2400, removed: 4494 },
+          { ...camo, from: 6000, ready_at: 6900, removed: 8400 },
+        ],
         groundWeapons: [],
         vehicles: [],
         rides: [],
@@ -496,8 +500,85 @@ describe('canonical world objects', () => {
     );
     assert.equal(worldObjectsAt(tracks, 19999).length, 0);
     assert.equal(worldObjectsAt(tracks, 20000)[0].label, 'Active Camo');
-    assert.equal(worldObjectsAt(tracks, 34899).length, 1);
-    assert.equal(worldObjectsAt(tracks, 34900).length, 0);
+    assert.equal(worldObjectsAt(tracks, 20000)[0].spawnInMs, 30000);
+    assert.equal(worldObjectsAt(tracks, 40000)[0].spawnInMs, 10000);
+    assert.equal(worldObjectsAt(tracks, 49999)[0].spawnInMs, 1);
+    assert.equal(worldObjectsAt(tracks, 50000)[0].spawnInMs, undefined);
+    assert.equal(worldObjectsAt(tracks, 74899).length, 1);
+    assert.equal(worldObjectsAt(tracks, 74900).length, 0);
+    assert.equal(worldObjectsAt(tracks, 100000)[0].spawnInMs, 15000);
+    assert.equal(worldObjectsAt(tracks, 114999)[0].spawnInMs, 1);
+    assert.equal(worldObjectsAt(tracks, 115000)[0].spawnInMs, undefined);
+    assert.equal(worldObjectsAt(tracks, 130000)[0].spawnInMs, undefined);
+    assert.equal(worldObjectsAt(tracks, 40000)[0].spawnInMs, 10000);
+  });
+
+  it('uses recorded countdowns only on power pads, not ordinary racks or dropped weapons', () => {
+    const weapon = (tag: number, x: number, y: number) => ({
+      tag: tagId(tag),
+      position: { x: -y * 32768, y: x * 32768 },
+      from: 0,
+      removed: 18000,
+    });
+    const rocket = weapon(0x71ab0a2c, 0.4, 0.4);
+    const sniper = weapon(0x0a1992bc, 0.6, 0.6);
+    const ordinary = weapon(0x71ab0a2c, 0.2, 0.2);
+    const dropped = weapon(0x71ab0a2c, 0.8, 0.8);
+    const data = {
+      players: base.players,
+      coordinates: {
+        source: 'LevelBox',
+        scale_x: 1,
+        scale_y: 1,
+        offset_x: 0,
+        offset_y: 0,
+        spawn_fit: null,
+      },
+      worldObjects: [rocket, sniper, ordinary],
+      weaponPickups: [rocket, sniper, ordinary].map((item) => ({
+        ...item,
+        from: 6000,
+        ready_at: 7800,
+        removed: 8400,
+      })),
+      groundWeapons: [dropped],
+      vehicles: [],
+      rides: [],
+    };
+    const tracks = projectWorldObjects(data, positions, [
+      { family: 'power', typeId: 'power', x: 0.4, y: 0.4 },
+      { family: 'power', typeId: 'power', x: 0.6, y: 0.6 },
+      { family: 'rack', typeId: 'rack', x: 0.2, y: 0.2 },
+    ]);
+    const pending = worldObjectsAt(tracks, 100000);
+    assert.equal(pending.length, 4);
+    assert.deepEqual(
+      pending
+        .filter((item) => item.spawnInMs !== undefined)
+        .map((item) => [item.label, item.spawnInMs]),
+      [
+        ['M41 SPNKr', 30000],
+        ['S7 Sniper', 30000],
+      ],
+    );
+    assert.equal(pending.find((item) => item.dropped)?.spawnInMs, undefined);
+    assert.equal(pending.find((item) => item.x === 0.2)?.spawnInMs, undefined);
+    assert.equal(
+      worldObjectsAt(tracks, 130000).filter((item) => item.spawnInMs).length,
+      0,
+    );
+    assert.equal(worldObjectsAt(tracks, 140000).length, 2);
+    assert.equal(
+      worldObjectsAt(tracks, 110000).filter((item) => item.spawnInMs === 20000)
+        .length,
+      2,
+    );
+    const uncatalogued = worldObjectsAt(
+      projectWorldObjects(data, positions),
+      100000,
+    );
+    assert.equal(uncatalogued.length, 4);
+    assert.ok(uncatalogued.every((item) => item.spawnInMs === undefined));
   });
 
   it('projects timed weapons, equipment, grenades and unknown props without duplicating flags', () => {

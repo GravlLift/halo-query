@@ -11,7 +11,7 @@ import {
 } from '@gravllift/halo-film-ui/film/decoders/world-object-births';
 import { eventOfType, field, items, number, tagNumber } from './film-json';
 import { normalizedPoint } from './film-space';
-import type { MapObjective } from '@gravllift/halo-infinite-maps';
+import type { MapObjective, WeaponPad } from '@gravllift/halo-infinite-maps';
 import type { ZoneState } from './timeline/zone-state';
 import type { HillState } from './timeline/hill-state';
 
@@ -25,12 +25,14 @@ export interface ReplayWorldObject {
   team?: number;
   riders?: number[];
   dropped?: boolean;
+  spawnInMs?: number;
 }
 
 export interface WorldObjectTrack {
   object: ReplayWorldObject;
   fromMs: number;
   toMs?: number;
+  readyAtMs?: number;
   path?: { timeMs: number; x: number; y: number }[];
   rides?: { fromMs: number; toMs: number; actor: number; team?: number }[];
 }
@@ -51,6 +53,7 @@ export function projectWorldObjects(
     FilmData,
     | 'worldObjects'
     | 'camoPickups'
+    | 'weaponPickups'
     | 'groundWeapons'
     | 'vehicles'
     | 'rides'
@@ -58,8 +61,31 @@ export function projectWorldObjects(
     | 'coordinates'
   >,
   positions: LinkedFilmPositions,
+  pads: readonly WeaponPad[] = [],
 ): WorldObjectTrack[] {
   const tracks: WorldObjectTrack[] = [];
+  const powerPadKey = (value: FilmData['worldObjects'][number]) => {
+    const point = normalizedPoint(data.coordinates, field(value, 'position'));
+    const tag = tagNumber(field(value, 'tag'));
+    if (!point || tag === undefined || !data.coordinates) return undefined;
+    let nearest = -1;
+    let distance = 2;
+    for (const [index, pad] of pads.entries()) {
+      const separation = Math.hypot(
+        ((point.x - pad.x) * data.coordinates.scale_y * 32768) / 10,
+        ((point.y - pad.y) * data.coordinates.scale_x * 32768) / 10,
+      );
+      if (separation < distance) {
+        nearest = index;
+        distance = separation;
+      }
+    }
+    return pads[nearest]?.family === 'power' ? `${tag}:${nearest}` : undefined;
+  };
+  const weaponPickups = (data.weaponPickups ?? []).filter(
+    (value) => powerPadKey(value) !== undefined,
+  );
+  const timedWeapons = new Set(weaponPickups.map(powerPadKey));
   const vehicleTags = new Set(
     data.vehicles.flatMap((vehicle) => {
       const tag = tagNumber(field(vehicle, 'tag'));
@@ -70,8 +96,14 @@ export function projectWorldObjects(
     ['world', data.worldObjects],
     ['ground', data.groundWeapons],
     ['camo', data.camoPickups ?? []],
+    ['rack', weaponPickups],
   ] satisfies [string, FilmData['worldObjects']][]) {
-    for (const [index, value] of objects.entries()) {
+    const powerItems = new Map<string, { toMs?: number; readyAtMs: number }>();
+    for (const [index, value] of [...objects.entries()].sort(
+      (first, second) =>
+        (number(field(first[1], 'from')) ?? 0) -
+        (number(field(second[1], 'from')) ?? 0),
+    )) {
       const tag = tagNumber(field(value, 'tag'));
       const from = number(field(value, 'from'));
       const until = number(field(value, 'removed'));
@@ -83,6 +115,7 @@ export function projectWorldObjects(
         (source === 'world' &&
           data.camoPickups !== undefined &&
           tag === 0xe7be9f5c) ||
+        (source === 'world' && timedWeapons.has(powerPadKey(value))) ||
         objectiveTags.has(tag) ||
         vehicleTags.has(tag)
       )
@@ -99,6 +132,28 @@ export function projectWorldObjects(
             : EQUIPMENT_TAG_NAMES.has(tag)
               ? 'equipment'
               : 'object';
+      const fromMs = (from * 1000) / 60;
+      const toMs = until === undefined ? undefined : (until * 1000) / 60;
+      let readyAtMs: number | undefined;
+      if (source === 'rack') {
+        const readyAt = number(field(value, 'ready_at'));
+        readyAtMs =
+          readyAt === undefined ? fromMs + 30000 : (readyAt * 1000) / 60;
+      }
+      if (tag === 0xe7be9f5c && source !== 'ground') {
+        const key = `${tag}:${point.x}:${point.y}`;
+        const previous = powerItems.get(key);
+        const readyAt = number(field(value, 'ready_at'));
+        readyAtMs =
+          readyAt !== undefined
+            ? (readyAt * 1000) / 60
+            : previous && previous.toMs === fromMs
+              ? previous.readyAtMs
+              : fromMs === 0
+                ? 0
+                : fromMs + 30000;
+        powerItems.set(key, { toMs, readyAtMs });
+      }
       tracks.push({
         object: {
           id: `${source}:${index}`,
@@ -108,8 +163,9 @@ export function projectWorldObjects(
           ...point,
           dropped: source === 'ground',
         },
-        fromMs: (from * 1000) / 60,
-        toMs: until === undefined ? undefined : (until * 1000) / 60,
+        fromMs,
+        toMs,
+        readyAtMs,
       });
     }
   }
@@ -179,6 +235,9 @@ export function worldObjectsAt(
     )
       continue;
     let object = track.object;
+    if (track.readyAtMs !== undefined && timeMs < track.readyAtMs) {
+      object = { ...object, spawnInMs: track.readyAtMs - timeMs };
+    }
     if (track.path?.length) {
       let low = 0;
       let high = track.path.length;
