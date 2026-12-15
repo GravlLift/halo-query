@@ -41,6 +41,43 @@ it('runs an initializer registered before the browser SDK loads', () => {
   client.unload();
 });
 
+it('does not send OAuth callback parameters in telemetry', async () => {
+  window.history.replaceState(
+    {},
+    '',
+    '/oauth2/callback?code=query-secret#code=fragment-secret',
+  );
+  const { appInsights } = await import('./index');
+  appInsights.config.disableTelemetry = true;
+  const items: Parameters<
+    Parameters<ApplicationInsights['addTelemetryInitializer']>[0]
+  >[0][] = [];
+  appInsights.addTelemetryInitializer((item) => {
+    items.push(item);
+  });
+  appInsights.trackPageView();
+  appInsights.trackPageView({
+    uri: 'https://halo-query.example.test/players?view=matches',
+    refUri: 'https://halo-query.example.test/oauth2/callback#code=referrer-secret',
+  });
+  appInsights.trackDependencyData({
+    id: 'callback-dependency',
+    name: 'GET /test',
+    target: 'https://example.com/test',
+    duration: 1,
+    success: false,
+    responseCode: 500,
+  });
+  appInsights.trackException({ exception: new Error('test failure') });
+  expect(items.some((item) => item.baseType === 'ExceptionData')).toBe(true);
+  expect(items.some((item) => item.baseType === 'RemoteDependencyData')).toBe(true);
+  expect(JSON.stringify(items)).not.toContain('query-secret');
+  expect(JSON.stringify(items)).not.toContain('fragment-secret');
+  expect(JSON.stringify(items)).not.toContain('referrer-secret');
+  expect(JSON.stringify(items)).toContain('/players?view=matches');
+  window.history.replaceState({}, '', '/');
+});
+
 it('attaches breadcrumbs to a real SDK dependency failure and exception', async () => {
   const { breadcrumbs } = await import('./breadcrumbs');
   const { appInsights } = await import('./index');

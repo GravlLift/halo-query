@@ -20,6 +20,16 @@ function safeEval(predicate: () => boolean): boolean {
   }
 }
 
+function sanitizeCallbackUrl(value: string): string {
+  try {
+    if (new URL(value, 'https://localhost').pathname === '/oauth2/callback') {
+      const parameterStart = value.search(/[?#]/);
+      return parameterStart === -1 ? value : value.slice(0, parameterStart);
+    }
+  } catch {}
+  return value;
+}
+
 export let appInsights: ApplicationInsights;
 if (config.connectionString) {
   const isWorkerProcess =
@@ -127,6 +137,20 @@ if (config.connectionString) {
     return true;
   });
   _appInsights.addTelemetryInitializer((item) => {
+    if (item.ext?.trace?.name) {
+      item.ext.trace.name = sanitizeCallbackUrl(item.ext.trace.name);
+    }
+    if (item.baseType === 'PageviewData' && item.baseData) {
+      if (typeof item.baseData.uri === 'string') {
+        item.baseData.uri = sanitizeCallbackUrl(item.baseData.uri);
+      }
+      if (typeof item.baseData.refUri === 'string') {
+        item.baseData.refUri = sanitizeCallbackUrl(item.baseData.refUri);
+      }
+      if (typeof item.baseData.name === 'string') {
+        item.baseData.name = sanitizeCallbackUrl(item.baseData.name);
+      }
+    }
     item.data = {
       ...item.data,
       'deployment.platform': config.platform,
