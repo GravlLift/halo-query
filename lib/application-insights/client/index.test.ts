@@ -84,9 +84,8 @@ it('attaches sanitized breadcrumbs to failures while dropping unsampled successe
   expect(exception.data?.breadcrumbs).toBe(context);
   expect(exception.data?.['deployment.platform']).toBe('fly');
   expect(exception.data?.['service.version']).toBe('abc');
-  expect(mockTelemetryInitializers[0]({ baseType: 'PageviewData' })).toBe(
-    false,
-  );
+  expect(mockTelemetryInitializers[0]({ baseType: 'PageviewData' })).toBeUndefined();
+  expect(mockTelemetryInitializers[0]({ baseType: 'EventData' })).toBe(false);
 });
 
 it('suppresses expected skill 404s in sampled mode', () => {

@@ -198,8 +198,8 @@ on the Node 22 release line; verify the runtime on each hosting provider when
 deploying. The parent repository documents its temporary HTTP instrumentation
 security override.
 
-Level `4` keeps unexpected failures and selects successful server spans by trace
-ID and successful browser dependencies, page views, and events by browser page
+Level `4` keeps page views and unexpected failures, and selects successful server
+spans by trace ID and successful browser dependencies and events by browser page
 session. Browser failures include up to 30 recent in-memory breadcrumbs, at most
 10 minutes old, containing only route categories, allowlisted action names,
 HTTP methods, status codes, and fixed dependency categories. The buffer does not survive a page reload or

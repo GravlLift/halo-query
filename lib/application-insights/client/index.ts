@@ -146,7 +146,7 @@ if (config.connectionString) {
     if (
       telemetryLevel === TelemetryLevel.Sampled &&
       !sampleSuccesses &&
-      (item.baseType === 'PageviewData' || item.baseType === 'EventData')
+      item.baseType === 'EventData'
     )
       return false;
   });
