@@ -366,6 +366,32 @@ export default function Replay({
     return () => cancelAnimationFrame(frame);
   }, [state, playing, speed, pendingSeek]);
 
+  // Keep the screen awake while playing (re-acquired after tab visibility changes).
+  useEffect(() => {
+    if (!playing || !('wakeLock' in navigator)) return;
+    let sentinel: WakeLockSentinel | undefined;
+    let cancelled = false;
+    const acquire = async () => {
+      try {
+        const s = await navigator.wakeLock.request('screen');
+        if (cancelled) void s.release();
+        else sentinel = s;
+      } catch {
+        // Denied or unsupported; playback continues normally.
+      }
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void acquire();
+    };
+    void acquire();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisible);
+      void sentinel?.release().catch(() => {});
+    };
+  }, [playing]);
+
   const seek = useCallback(
     (next: number) => {
       if (state.status !== 'ready') return;
