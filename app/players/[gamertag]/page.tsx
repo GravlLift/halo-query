@@ -1,5 +1,6 @@
 import { redirect } from 'next/navigation';
 import PlayerProfile from '../../../components/player-profile/player-profile';
+import { TelemetryErrorBoundary } from '../../../components/telemetry-error-boundary';
 
 export interface PlayerPageProps {
   params: Promise<{
@@ -12,10 +13,14 @@ export default async function PlayerProfilePage(props: PlayerPageProps) {
   const gamerTag = decodeURIComponent(
     typeof params.gamertag === 'string'
       ? params.gamertag
-      : params.gamertag?.[0] ?? ''
+      : (params.gamertag?.[0] ?? ''),
   );
   if (gamerTag === undefined) {
     redirect('/');
   }
-  return <PlayerProfile gamerTag={gamerTag} />;
+  return (
+    <TelemetryErrorBoundary>
+      <PlayerProfile gamerTag={gamerTag} />
+    </TelemetryErrorBoundary>
+  );
 }

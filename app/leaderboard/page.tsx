@@ -1,5 +1,6 @@
 import { Metadata } from 'next';
 import Leaderboard from '../../components/leaderboard';
+import { TelemetryErrorBoundary } from '../../components/telemetry-error-boundary';
 
 export const metadata: Metadata = {
   title: `Leaderboard | Halo Query`,
@@ -16,11 +17,13 @@ export default async function LeaderboardPage(props: {
 }) {
   const searchParams = await props.searchParams;
   return (
-    <Leaderboard
-      page={searchParams.page}
-      gamertag={searchParams.gamertag}
-      playlistAssetId={searchParams.playlistAssetId}
-      skillProp={searchParams.skillProp}
-    />
+    <TelemetryErrorBoundary>
+      <Leaderboard
+        page={searchParams.page}
+        gamertag={searchParams.gamertag}
+        playlistAssetId={searchParams.playlistAssetId}
+        skillProp={searchParams.skillProp}
+      />
+    </TelemetryErrorBoundary>
   );
 }

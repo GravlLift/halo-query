@@ -1,12 +1,15 @@
 import Dexie from 'dexie';
 import leaderboard from '../../lib/leaderboard';
 import type { ILeaderboardProvider } from '@gravllift/halo-helpers';
-import { closeDatabase } from '../../lib/leaderboard/csr-storage/indexed-db-repository';
+import {
+  closeDatabase,
+  getDatabaseFailureContext,
+} from '../../lib/leaderboard/csr-storage/indexed-db-repository';
 
 const signalMap = new Map<number, AbortController>();
 
 async function leaderboardFn<
-  const TFunction extends keyof ILeaderboardProvider
+  const TFunction extends keyof ILeaderboardProvider,
 >(
   event: MessageEvent<
     | {
@@ -21,7 +24,7 @@ async function leaderboardFn<
     | {
         terminate: true;
       }
-  >
+  >,
 ) {
   if ('terminate' in event.data) {
     try {
@@ -54,7 +57,14 @@ async function leaderboardFn<
     } catch (error) {
       postMessage({
         callId: event.data.callId,
-        error: JSON.stringify(error, Object.getOwnPropertyNames(error)),
+        error:
+          error == null
+            ? JSON.stringify(error)
+            : JSON.stringify(error, [
+                ...Object.getOwnPropertyNames(error),
+                'name',
+              ]),
+        databaseContext: getDatabaseFailureContext(error),
         forceReload: error instanceof Dexie.DexieError,
       });
     } finally {

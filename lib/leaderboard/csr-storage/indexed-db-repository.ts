@@ -26,7 +26,7 @@ async function getOrCreateDatabase() {
           .toCollection()
           .modify((entry) => {
             delete entry.fetchedTime;
-          })
+          }),
       );
     _database.version(3).stores({
       csr: `[${LeaderboardEntryKeys.PlaylistAssetId}+${LeaderboardEntryKeys.Xuid}],[${LeaderboardEntryKeys.MatchDate}+${LeaderboardEntryKeys.PlaylistAssetId}+${LeaderboardEntryKeys.Gamertag}],[${LeaderboardEntryKeys.PlaylistAssetId}+${LeaderboardEntryKeys.Csr}]`,
@@ -48,7 +48,7 @@ async function getOrCreateDatabase() {
               entry[LeaderboardEntryKeys.DiscoverySource] = '';
               entry[LeaderboardEntryKeys.DiscoveryVersion] = 0;
             }
-          })
+          }),
       );
     _database.version(6).stores({
       settings: 'key',
@@ -92,7 +92,7 @@ export function getLeaderboardTable() {
             if (!entryIsValid(entry)) {
               delete ref.value;
             }
-          }
+          },
         )
         .catch((err) => {
           if (err instanceof Error) {
@@ -108,17 +108,46 @@ export function getLeaderboardTable() {
   return leaderboardTable;
 }
 
+const databaseFailureContexts = new WeakMap<
+  object,
+  {
+    operation: 'transaction';
+    table: 'leaderboard' | 'settings' | 'other';
+    mode: string;
+  }
+>();
+
+export function getDatabaseFailureContext(error: unknown) {
+  return error && typeof error === 'object'
+    ? databaseFailureContexts.get(error)
+    : undefined;
+}
+
 export const transaction = <U, T, TKey, TInsertType>(
   mode: TransactionMode,
   table: Table<T, TKey, TInsertType>,
   scope: (
     trans: Transaction,
-    table: Table<T, TKey, TInsertType>
-  ) => PromiseLike<U> | U
+    table: Table<T, TKey, TInsertType>,
+  ) => PromiseLike<U> | U,
 ) =>
-  getOrCreateDatabase().then((db) =>
-    db.transaction(mode, table, (trans) => scope(trans, table))
-  );
+  getOrCreateDatabase().then(async (db) => {
+    try {
+      return await db.transaction(mode, table, (trans) => scope(trans, table));
+    } catch (error) {
+      if (error && typeof error === 'object') {
+        databaseFailureContexts.set(error, {
+          operation: 'transaction',
+          table:
+            table.name === 'leaderboard' || table.name === 'settings'
+              ? table.name
+              : 'other',
+          mode: mode === 'r' || mode === 'rw' ? mode : 'other',
+        });
+      }
+      throw error;
+    }
+  });
 
 export type Setting = { key: string; value: string };
 export type SettingsTable = Dexie.Table<Setting, string>;
@@ -126,7 +155,7 @@ let settingsTable: Promise<SettingsTable> | undefined;
 export function getSettingsTable() {
   if (!settingsTable) {
     settingsTable = getOrCreateDatabase().then((db) =>
-      db.table<Setting, string>('settings')
+      db.table<Setting, string>('settings'),
     );
   }
   return settingsTable;

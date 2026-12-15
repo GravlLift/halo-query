@@ -209,6 +209,26 @@ events can still contain identifiers or error details; review them separately.
 The browser SDK also polls Microsoft's service-notification configuration by
 default; this is separate from application telemetry and remains enabled.
 
+Leaderboard worker failures include an allowlisted operation, worker attempt
+count, call ID, and restart count, plus transaction table and mode when available.
+Known storage messages and generated bundle
+locations are retained; arbitrary error text and method arguments are not.
+Page render errors on matches, player, and leaderboard routes include a React
+component stack when React supplies one. Recoverable root hydration errors are
+not necessarily caught by these boundaries.
+
+To resolve a generated browser stack frame, obtain the exact JavaScript asset
+or source map for the telemetry's `service.version` and run, from the repo root:
+
+```sh
+npm run telemetry:symbolicate -w halo-query -- <asset.js-or-map> <line> <column>
+```
+
+Line and column are the one-based values from the browser stack. HTTP(S) asset
+URLs retain their query parameters when locating the map. Source maps are
+publicly served by the current Next.js configuration; retain matching build
+artifacts for older releases and avoid placing credentials in command arguments.
+
 Server success sampling is applied when spans end. An unsampled failed trace can
 therefore contain the failure without the successful spans that preceded it;
 browser breadcrumbs help but are not a full distributed trace. Sampling rates

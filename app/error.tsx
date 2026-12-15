@@ -7,17 +7,19 @@ import { isUnloading } from '../lib/unload';
 export default function Error({
   error,
   reset,
+  reportError = true,
 }: {
   error: (Error & { digest?: string }) | undefined;
   reset: () => void;
+  reportError?: boolean;
 }) {
   useEffect(() => {
-    if (error && !isUnloading) {
+    if (reportError && error && !isUnloading) {
       import('../lib/application-insights/client').then(({ appInsights }) => {
         appInsights.trackException({ exception: error });
       });
     }
-  }, [error]);
+  }, [error, reportError]);
   return (
     <VStack
       alignItems={'center'}

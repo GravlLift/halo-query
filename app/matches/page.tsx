@@ -3,6 +3,7 @@ import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 import { Preset } from '../../components/columns';
 import Matches from '../../components/matches';
+import { TelemetryErrorBoundary } from '../../components/telemetry-error-boundary';
 import { appInsights } from '../../lib/application-insights/client';
 
 /* eslint-disable-next-line */
@@ -35,7 +36,7 @@ export default async function MatchesPage(props: MatchesPageProps) {
 
   const page: number = Math.max(
     1,
-    typeof searchParams.page === 'string' ? parseInt(searchParams.page) : 1
+    typeof searchParams.page === 'string' ? parseInt(searchParams.page) : 1,
   );
 
   let columns: bigint | Preset | undefined = undefined;
@@ -73,12 +74,14 @@ export default async function MatchesPage(props: MatchesPageProps) {
   }
 
   return (
-    <Matches
-      gamerTags={gamerTags.join(',')}
-      page={page}
-      filters={searchParams.filters}
-      columns={columns}
-      pageSize={pageSize}
-    />
+    <TelemetryErrorBoundary>
+      <Matches
+        gamerTags={gamerTags.join(',')}
+        page={page}
+        filters={searchParams.filters}
+        columns={columns}
+        pageSize={pageSize}
+      />
+    </TelemetryErrorBoundary>
   );
 }

@@ -15,6 +15,7 @@
     "start": "next start",
     "test": "jest -c jest.config.ts",
     "test:film": "tsx --tsconfig tsconfig.film-test.json --test lib/film/*.test.ts lib/film/timeline/*.test.ts",
+    "telemetry:symbolicate": "node scripts/symbolicate-stack.mjs",
     "lint": "eslint . --ext .ts,.tsx,.js,.jsx"
   },
   "dependencies": {
@@ -75,6 +76,7 @@
     "usehooks-ts": "^3.1.1"
   },
   "devDependencies": {
+    "@jridgewell/trace-mapping": "^0.3.31",
     "@types/json-logic-js": "^2.0.8",
     "@types/lodash": "^4.17.20",
     "@types/luxon": "^3.7.6",

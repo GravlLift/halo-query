@@ -58,7 +58,8 @@ it('does not send OAuth callback parameters in telemetry', async () => {
   appInsights.trackPageView();
   appInsights.trackPageView({
     uri: 'https://halo-query.example.test/players?view=matches',
-    refUri: 'https://halo-query.example.test/oauth2/callback#code=referrer-secret',
+    refUri:
+      'https://halo-query.example.test/oauth2/callback#code=referrer-secret',
   });
   appInsights.trackDependencyData({
     id: 'callback-dependency',
@@ -70,7 +71,9 @@ it('does not send OAuth callback parameters in telemetry', async () => {
   });
   appInsights.trackException({ exception: new Error('test failure') });
   expect(items.some((item) => item.baseType === 'ExceptionData')).toBe(true);
-  expect(items.some((item) => item.baseType === 'RemoteDependencyData')).toBe(true);
+  expect(items.some((item) => item.baseType === 'RemoteDependencyData')).toBe(
+    true,
+  );
   expect(JSON.stringify(items)).not.toContain('query-secret');
   expect(JSON.stringify(items)).not.toContain('fragment-secret');
   expect(JSON.stringify(items)).not.toContain('referrer-secret');
@@ -110,5 +113,27 @@ it('attaches breadcrumbs to a real SDK dependency failure and exception', async 
   expect(dependencyContext).not.toContain('private-match');
   expect(exceptionContext).not.toContain('private-player');
   expect(exceptionContext).not.toContain('private-match');
+
+  const { reportLeaderboardFailure, setDatabaseFailureContext } =
+    await import('../../../components/leaderboard-provider/worker-diagnostics');
+  const failure = { name: 'UnknownError', message: 'private value' };
+  setDatabaseFailureContext(failure, {
+    operation: 'transaction',
+    table: 'leaderboard',
+    mode: 'r',
+  });
+  reportLeaderboardFailure(failure, 'getRankedEntries', 4, 0.123, 1);
+  const workerException = items
+    .filter((item) => item.baseType === 'ExceptionData')
+    .at(-1);
+  expect(workerException?.baseData?.properties).toMatchObject({
+    'leaderboard.operation': 'getRankedEntries',
+    'database.operation': 'transaction',
+    'database.table': 'leaderboard',
+    'database.mode': 'r',
+  });
+  expect(workerException?.data?.['service.version']).toBe('test');
+  expect(workerException?.data?.breadcrumbs).toContain('429');
+  expect(JSON.stringify(workerException)).not.toContain('private value');
   appInsights.unload();
 });

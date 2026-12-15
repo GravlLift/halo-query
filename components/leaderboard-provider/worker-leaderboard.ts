@@ -1,9 +1,10 @@
 import type { ILeaderboardProvider } from '@gravllift/halo-helpers';
 import { ResolvablePromise } from '@gravllift/utilities';
 import { useEffect, useMemo, useRef } from 'react';
-import { handleAll, retry } from 'cockatiel';
-
-const retryEverythingPolicy = retry(handleAll, { maxAttempts: 3 });
+import {
+  executeLeaderboardOperation,
+  setDatabaseFailureContext,
+} from './worker-diagnostics';
 
 const callMap = new Map<
   number,
@@ -21,8 +22,10 @@ export function useLeaderboardProvider(): ILeaderboardProvider {
     >(
       fn: TFunction,
       args: Parameters<ILeaderboardProvider[TFunction]>,
+      onCall: (callId: number) => void,
     ): ReturnType<ILeaderboardProvider[TFunction]> {
       const callId = Math.random();
+      onCall(callId);
       const abort = () => {
         workerRef.current?.postMessage({ callId, cancel: true });
       };
@@ -54,11 +57,19 @@ export function useLeaderboardProvider(): ILeaderboardProvider {
     return new Proxy({} as ILeaderboardProvider, {
       get(_target, prop) {
         return (...args: unknown[]) =>
-          retryEverythingPolicy.execute(async () =>
-            callLeaderboardProviderFn(
-              prop as keyof ILeaderboardProvider,
-              args as any,
-            ),
+          executeLeaderboardOperation<
+            Awaited<
+              ReturnType<ILeaderboardProvider[keyof ILeaderboardProvider]>
+            >
+          >(
+            String(prop),
+            (onCall) =>
+              callLeaderboardProviderFn(
+                prop as keyof ILeaderboardProvider,
+                args as any,
+                onCall,
+              ),
+            () => workerRestarts,
           );
       },
     });
@@ -77,6 +88,7 @@ export function useLeaderboardProvider(): ILeaderboardProvider {
         | {
             callId: number;
             error: unknown;
+            databaseContext?: unknown;
             forceReload: boolean;
           }
       >,
@@ -91,6 +103,7 @@ export function useLeaderboardProvider(): ILeaderboardProvider {
         if (typeof event.data.error === 'string') {
           event.data.error = JSON.parse(event.data.error);
         }
+        setDatabaseFailureContext(event.data.error, event.data.databaseContext);
         if (event.data.forceReload && workerRef.current) {
           if (workerRestarts < 3) {
             workerRef.current.removeEventListener('message', messageHandler);
