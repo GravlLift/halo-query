@@ -30,8 +30,24 @@ it('retains transaction context without changing the rejected error', async () =
   ).rejects.toBe(error);
   expect(getDatabaseFailureContext(error)).toEqual({
     operation: 'transaction',
+    phase: 'transaction',
     table: 'leaderboard',
     mode: 'r',
   });
   expect(Object.keys(error)).toEqual([]);
+
+  mockDatabase.isOpen.mockReturnValueOnce(false);
+  const openError = Object.assign(new Error('private device detail'), {
+    name: 'UnknownError',
+  });
+  mockDatabase.open.mockRejectedValueOnce(openError);
+  await expect(
+    transaction('r', { name: 'leaderboard' } as never, () => undefined),
+  ).rejects.toBe(openError);
+  expect(getDatabaseFailureContext(openError)).toEqual({
+    operation: 'open',
+    phase: 'database-open',
+    table: 'none',
+    mode: 'none',
+  });
 });

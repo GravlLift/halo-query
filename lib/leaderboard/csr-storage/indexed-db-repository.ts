@@ -60,9 +60,17 @@ async function getOrCreateDatabase() {
   }
 
   if (!_databaseOpenPromise || _database.isOpen() === false) {
-    _databaseOpenPromise = _database.open().catch(async (e) => {
+    _databaseOpenPromise = _database.open().catch((error) => {
+      if (error && typeof error === 'object') {
+        databaseFailureContexts.set(error, {
+          operation: 'open',
+          phase: 'database-open',
+          table: 'none',
+          mode: 'none',
+        });
+      }
       _database = null;
-      throw e;
+      throw error;
     });
   }
 
@@ -111,9 +119,10 @@ export function getLeaderboardTable() {
 const databaseFailureContexts = new WeakMap<
   object,
   {
-    operation: 'transaction';
-    table: 'leaderboard' | 'settings' | 'other';
-    mode: string;
+    operation: 'open' | 'transaction';
+    phase: 'database-open' | 'transaction';
+    table: 'leaderboard' | 'settings' | 'unknown' | 'none';
+    mode: 'r' | 'rw' | 'unknown' | 'none';
   }
 >();
 
@@ -138,11 +147,12 @@ export const transaction = <U, T, TKey, TInsertType>(
       if (error && typeof error === 'object') {
         databaseFailureContexts.set(error, {
           operation: 'transaction',
+          phase: 'transaction',
           table:
             table.name === 'leaderboard' || table.name === 'settings'
               ? table.name
-              : 'other',
-          mode: mode === 'r' || mode === 'rw' ? mode : 'other',
+              : 'unknown',
+          mode: mode === 'r' || mode === 'rw' ? mode : 'unknown',
         });
       }
       throw error;
@@ -172,7 +182,7 @@ export async function getDiscovererId(): Promise<string> {
     // Prefer add so concurrent callers don't overwrite each other.
     await table.add({ key: 'discovererId', value: id });
     return id;
-  } catch (err) {
+  } catch (_err) {
     // If another caller won the race, read the persisted value.
     const now = await table.get('discovererId');
     if (now && now.value) {

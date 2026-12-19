@@ -39,6 +39,11 @@ it('reports the final worker error with allowlisted operation and retry context'
     'leaderboard.attempts': 4,
     'leaderboard.call_id': '0.123',
     'leaderboard.worker_restarts': 2,
+    'database.operation': 'transaction',
+    'database.failure_phase': 'transaction',
+    'database.table': 'unknown',
+    'database.mode': 'unknown',
+    'database.error_class': 'transaction-not-active',
   });
   expect(telemetry.exception.stack).not.toContain('secret');
   expect(telemetry.exception.stack).not.toContain('private value');
@@ -88,7 +93,49 @@ it('reports only the final retry with transaction context and rethrows the origi
     'leaderboard.call_id': '0.5',
     'leaderboard.worker_restarts': 1,
     'database.operation': 'transaction',
+    'database.failure_phase': 'transaction',
     'database.table': 'leaderboard',
     'database.mode': 'r',
+    'database.error_class': 'unknown',
   });
+});
+
+it('reports allowlisted database-open context and error categories', () => {
+  const failure = {
+    name: 'QuotaExceededError',
+    message: 'private device detail',
+  };
+  setDatabaseFailureContext(failure, { operation: 'open' });
+  reportLeaderboardFailure(failure, 'getCurrentKnowledge', 1, 0.75, 0);
+  const telemetry = mockTrackException.mock.calls[0][0];
+  expect(telemetry.properties).toMatchObject({
+    'database.operation': 'open',
+    'database.failure_phase': 'database-open',
+    'database.table': 'none',
+    'database.mode': 'none',
+    'database.error_class': 'quota-exceeded',
+  });
+  expect(telemetry.exception.name).toBe('QuotaExceededError');
+  expect(telemetry.exception.message).toBe(
+    'Leaderboard worker operation failed',
+  );
+  expect(telemetry.exception.message).not.toContain('private device detail');
+});
+
+it('marks recognized IndexedDB failures without phase context as table operations', () => {
+  reportLeaderboardFailure(
+    { name: 'UnknownError', message: 'private device detail' },
+    'getPlaylistAssetIds',
+    4,
+    0.9,
+    3,
+  );
+  expect(mockTrackException.mock.calls[0][0].properties).toMatchObject({
+    'database.operation': 'table-operation',
+    'database.failure_phase': 'table-operation',
+    'database.error_class': 'unknown',
+  });
+  expect(mockTrackException.mock.calls[0][0].exception.message).toBe(
+    'Leaderboard worker operation failed',
+  );
 });

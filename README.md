@@ -210,9 +210,11 @@ The browser SDK also polls Microsoft's service-notification configuration by
 default; this is separate from application telemetry and remains enabled.
 
 Leaderboard worker failures include an allowlisted operation, worker attempt
-count, call ID, and restart count, plus transaction table and mode when available.
-Known storage messages and generated bundle
-locations are retained; arbitrary error text and method arguments are not.
+count, call ID, and restart count. IndexedDB failures include an allowlisted
+error category and failure phase (`database-open`, `transaction`, or
+`table-operation`); table and mode are included when known. Only recognized
+transaction messages and generated bundle locations are retained; arbitrary
+error text and method arguments are not.
 Page render errors on matches, player, and leaderboard routes include a React
 component stack when React supplies one. Recoverable root hydration errors are
 not necessarily caught by these boundaries.

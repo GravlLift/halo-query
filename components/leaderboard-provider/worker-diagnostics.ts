@@ -2,7 +2,14 @@ import { appInsights } from '../../lib/application-insights/client';
 import { handleAll, retry } from 'cockatiel';
 
 const retryEverythingPolicy = retry(handleAll, { maxAttempts: 3 });
-const databaseContexts = new WeakMap<object, { table: string; mode: string }>();
+type DatabaseFailureContext = {
+  operation: 'open' | 'transaction';
+  phase: 'database-open' | 'transaction';
+  table: 'leaderboard' | 'settings' | 'unknown' | 'none';
+  mode: 'r' | 'rw' | 'unknown' | 'none';
+};
+
+const databaseContexts = new WeakMap<object, DatabaseFailureContext>();
 
 export function setDatabaseFailureContext(failure: unknown, context: unknown) {
   if (
@@ -18,14 +25,24 @@ export function setDatabaseFailureContext(failure: unknown, context: unknown) {
     table?: unknown;
     mode?: unknown;
   };
-  if (details.operation !== 'transaction') return;
+  if (details.operation !== 'open' && details.operation !== 'transaction') {
+    return;
+  }
   databaseContexts.set(failure, {
+    operation: details.operation,
+    phase: details.operation === 'open' ? 'database-open' : 'transaction',
     table:
-      details.table === 'leaderboard' || details.table === 'settings'
-        ? details.table
-        : 'other',
+      details.operation === 'open'
+        ? 'none'
+        : details.table === 'leaderboard' || details.table === 'settings'
+          ? details.table
+          : 'unknown',
     mode:
-      details.mode === 'r' || details.mode === 'rw' ? details.mode : 'other',
+      details.operation === 'open'
+        ? 'none'
+        : details.mode === 'r' || details.mode === 'rw'
+          ? details.mode
+          : 'unknown',
   });
 }
 
@@ -76,13 +93,34 @@ const operations = new Set([
 const errorNames = new Set([
   'AbortError',
   'DatabaseClosedError',
+  'ConstraintError',
   'DataError',
   'InvalidStateError',
+  'NotFoundError',
   'QuotaExceededError',
+  'ReadOnlyError',
   'TransactionInactiveError',
+  'TimeoutError',
   'TypeError',
   'UnknownError',
+  'VersionError',
 ]);
+
+const databaseErrorClasses: Record<string, string> = {
+  AbortError: 'aborted',
+  ConstraintError: 'constraint',
+  DataError: 'data',
+  DatabaseClosedError: 'database-closed',
+  InvalidStateError: 'invalid-state',
+  NotFoundError: 'not-found',
+  QuotaExceededError: 'quota-exceeded',
+  ReadOnlyError: 'read-only',
+  TimeoutError: 'timeout',
+  TransactionInactiveError: 'transaction-not-active',
+  TypeError: 'type-error',
+  UnknownError: 'unknown',
+  VersionError: 'version',
+};
 
 const storageMessages = [
   'Attempt to get a record from database without an in-progress transaction',
@@ -108,6 +146,10 @@ export function reportLeaderboardFailure(
         typeof details.message === 'string' &&
         details.message.startsWith(known),
     ) ?? 'Leaderboard worker operation failed';
+  const knownTransactionFailure = storageMessages.some(
+    (known) =>
+      typeof details.message === 'string' && details.message.startsWith(known),
+  );
   const exception = new Error(message);
   exception.name =
     typeof details.name === 'string' && errorNames.has(details.name)
@@ -126,6 +168,17 @@ export function reportLeaderboardFailure(
     failure && typeof failure === 'object'
       ? databaseContexts.get(failure)
       : undefined;
+  const databaseErrorClass = knownTransactionFailure
+    ? 'transaction-not-active'
+    : typeof details.name === 'string'
+      ? databaseErrorClasses[details.name]
+      : undefined;
+  const inferredDatabaseFailure =
+    databaseErrorClass !== undefined && details.name !== 'TypeError';
+  const hasDatabaseFailureContext =
+    database !== undefined ||
+    knownTransactionFailure ||
+    inferredDatabaseFailure;
   appInsights.trackException({
     exception,
     properties: {
@@ -133,12 +186,20 @@ export function reportLeaderboardFailure(
       'leaderboard.attempts': attempts,
       'leaderboard.call_id': String(callId),
       'leaderboard.worker_restarts': workerRestarts,
-      ...(database
+      ...(hasDatabaseFailureContext
         ? {
-            'database.operation': 'transaction',
-            'database.table': database.table,
-            'database.mode': database.mode,
+            'database.operation':
+              database?.operation ??
+              (knownTransactionFailure ? 'transaction' : 'table-operation'),
+            'database.failure_phase':
+              database?.phase ??
+              (knownTransactionFailure ? 'transaction' : 'table-operation'),
+            'database.table': database?.table ?? 'unknown',
+            'database.mode': database?.mode ?? 'unknown',
           }
+        : {}),
+      ...(databaseErrorClass && hasDatabaseFailureContext
+        ? { 'database.error_class': databaseErrorClass }
         : {}),
     },
   });
