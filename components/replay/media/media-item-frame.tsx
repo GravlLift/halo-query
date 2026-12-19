@@ -24,6 +24,7 @@ function Overlay({ children, bg }: { children: ReactNode; bg: string }) {
       gap={2}
       p={2}
       bg={bg}
+      pointerEvents="none"
     >
       {children}
     </Flex>
@@ -42,6 +43,7 @@ export function MediaItemFrame({
   children,
   isAligning,
   dragHandleProps,
+  showLoading = true,
 }: {
   title: string;
   offset: number | undefined;
@@ -53,6 +55,7 @@ export function MediaItemFrame({
   children: ReactNode;
   isAligning: boolean;
   dragHandleProps: HTMLAttributes<HTMLButtonElement>;
+  showLoading?: boolean;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -146,10 +149,12 @@ export function MediaItemFrame({
             </Text>
           </Overlay>
         ) : offset === undefined ? (
-          <Overlay bg="blackAlpha.600">
-            <Spinner size="sm" />
-            <Text fontSize="sm">Aligning to match...</Text>
-          </Overlay>
+          showLoading && (
+            <Overlay bg="blackAlpha.600">
+              <Spinner size="sm" />
+              <Text fontSize="sm">Aligning to match...</Text>
+            </Overlay>
+          )
         ) : (
           notice && (
             <Overlay bg="blackAlpha.700">

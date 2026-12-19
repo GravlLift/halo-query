@@ -204,11 +204,10 @@ export function TwitchMediaItem({
           : undefined
       }
       isAligning={playback.aligning}
+      showLoading={false}
     >
       <Box position="relative" w="100%" aspectRatio={16 / 9}>
         <Box ref={containerRef} position="absolute" inset={0} />
-        {/* Blocks hover/click so the embed can't show chrome or play on its own. */}
-        <Box position="absolute" inset={0} aria-hidden="true" />
         {playback.aligning && player && offset !== undefined && (
           <EmbedAlignControls
             positionSec={positionSec}

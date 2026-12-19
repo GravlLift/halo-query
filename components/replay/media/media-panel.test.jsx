@@ -14,6 +14,8 @@ import { toaster } from '../../ui/toaster';
 import cssesc from 'cssesc';
 import { prepareMediaForExport } from './media-trim';
 import { MediaExportActivity } from './media-export-activity';
+import { TwitchMediaItem } from './twitch-media-item';
+import * as twitch from './twitch';
 
 jest.mock('../../ui/toaster', () => ({ toaster: { create: jest.fn() } }));
 jest.mock('./media-item', () => ({ MediaItem: jest.fn(() => null) }));
@@ -122,6 +124,51 @@ describe('media audio hover card', () => {
     if (originalSaveFilePicker === undefined) delete window.showSaveFilePicker;
     else window.showSaveFilePicker = originalSaveFilePicker;
     delete globalThis.ResizeObserver;
+  });
+
+  it('leaves the Twitch embed accessible before and after the player is ready', async () => {
+    const listeners = {};
+    class Player {
+      static READY = 'ready';
+      static SEEK = 'seek';
+      static PLAYING = 'playing';
+      static PAUSE = 'pause';
+      constructor(element) {
+        element.appendChild(document.createElement('iframe'));
+      }
+      addEventListener(event, callback) { listeners[event] = callback; }
+      getCurrentTime() { return 0; }
+      getDuration() { return 100; }
+      isPaused() { return true; }
+      setVolume() {}
+      setMuted() {}
+      pause() {}
+      play() {}
+      seek() {}
+    }
+    const loadPlayer = jest.spyOn(twitch, 'loadTwitchPlayer').mockResolvedValue(Player);
+    const fetchInfo = jest.spyOn(twitch, 'fetchTwitchVideoInfo').mockResolvedValue(undefined);
+    try {
+      await act(async () => root.render(<ChakraProvider value={defaultSystem}><TwitchMediaItem
+        video={{ id: '123' }} matchId="twitch-test" matchStartMs={0} matchDurationMs={0}
+        onRemove={() => {}} dragHandleProps={{}} clock={{ current: 0 }} timeMs={0}
+        playing={false} speed={2} waiting={false} aligning={false} volume={1}
+      /></ChakraProvider>));
+      const iframe = container.querySelector('iframe');
+      expect(iframe).not.toBeNull();
+      expect(iframe.parentElement.parentElement.children).toHaveLength(1);
+      expect(container.textContent).not.toContain('Aligning to match...');
+      expect(container.textContent).not.toContain('Twitch videos only follow 1x playback.');
+      await act(async () => listeners.ready());
+      expect(iframe.parentElement.parentElement.children).toHaveLength(1);
+      const notice = Array.from(container.querySelectorAll('p')).find((element) => element.textContent === 'Twitch videos only follow 1x playback.');
+      expect(notice).toBeDefined();
+      expect(getComputedStyle(notice.parentElement).pointerEvents).toBe('none');
+    } finally {
+      loadPlayer.mockRestore();
+      fetchInfo.mockRestore();
+      localStorage.removeItem('halo-query:media-offset:twitch-test:twitch:123');
+    }
   });
 
   it('accepts multiple recordings dropped on Add Media without altering its click behavior', async () => {
