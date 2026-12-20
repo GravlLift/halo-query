@@ -9,6 +9,41 @@ import { TelemetryLevel } from '../telemetry-level';
 import { TelemetryLevelProcessor } from './telemetry-level-processor';
 
 describe('sampled telemetry', () => {
+  it.each([TelemetryLevel.Sampled, TelemetryLevel.FailuresOnly])(
+    'suppresses expected 404s using incoming url.path at telemetry level %s',
+    async (level) => {
+      const exporter = new InMemorySpanExporter();
+      const provider = new TracerProvider({
+        spanProcessors: [
+          new TelemetryLevelProcessor(level, 1),
+          new SimpleSpanProcessor({ exporter }),
+        ],
+      });
+      const tracer = provider.getTracer('test');
+      const paths = [
+        '/proxy/skill.svc.halowaypoint.com/hi/matches/01234567-0123-0123-0123-0123456789ab/skill',
+        '/proxy/skill.svc.halowaypoint.com/hi/playlist/01234567-0123-0123-0123-0123456789ab/csrs',
+        '/proxy/skill.svc.halowaypoint.com/hi/matches/01234567-0123-0123-0123-0123456789ab/skill/extra',
+      ];
+      for (const path of paths) {
+        const span = tracer.startSpan(path);
+        span.setAttribute('http.response.status_code', 404);
+        span.setAttribute('url.path', path);
+        span.setAttribute('http.route', '/proxy/:path*');
+        span.end();
+      }
+      const serverError = tracer.startSpan('server-error');
+      serverError.setAttribute('http.response.status_code', 500);
+      serverError.setAttribute('url.path', paths[0]);
+      serverError.end();
+      expect(exporter.getFinishedSpans().map((span) => span.name)).toEqual([
+        paths[2],
+        'server-error',
+      ]);
+      await provider.shutdown();
+    },
+  );
+
   it('keeps failures and drops unsampled successes and expected 404s', async () => {
     const exporter = new InMemorySpanExporter();
     const provider = new TracerProvider({

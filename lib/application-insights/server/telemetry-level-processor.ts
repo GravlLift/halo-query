@@ -54,6 +54,7 @@ function isExpectedNotFound(span: ReadableSpan): boolean {
   const attributes = span.attributes;
   const value =
     attributes['http.target'] ??
+    attributes['url.path'] ??
     attributes['http.route'] ??
     attributes['http.url'] ??
     attributes['url.full'];
@@ -142,33 +143,9 @@ export class TelemetryLevelProcessor implements SpanProcessor {
               break;
             }
 
-            // Drop expected 404s for /matches/{uuid}/skill
-            if (statusCode === 404) {
-              let path: string | undefined;
-              if (typeof attrs['http.target'] === 'string')
-                path = attrs['http.target'] as string;
-              else if (typeof attrs['http.route'] === 'string')
-                path = attrs['http.route'] as string;
-              else if (typeof attrs['http.url'] === 'string') {
-                try {
-                  path = new URL(attrs['http.url'] as string).pathname;
-                } catch {
-                  // ignore invalid URL
-                }
-              }
-
-              if (
-                path &&
-                (/\/matches\/[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}\/skill$/.test(
-                  path,
-                ) ||
-                  /playlist\/[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}\/csrs/.test(
-                    path,
-                  ))
-              ) {
-                span.spanContext().traceFlags = TraceFlags.NONE;
-                break;
-              }
+            if (statusCode === 404 && isExpectedNotFound(span)) {
+              span.spanContext().traceFlags = TraceFlags.NONE;
+              break;
             }
           }
         }
