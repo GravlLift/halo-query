@@ -1,5 +1,12 @@
 /** @jest-environment node */
 import { spawnSync } from 'node:child_process';
+import {
+  InMemorySpanExporter,
+  SimpleSpanProcessor,
+  TracerProvider,
+} from '@opentelemetry/sdk-trace';
+import { TelemetryLevel } from '../telemetry-level';
+import { TelemetryLevelProcessor } from './telemetry-level-processor';
 
 const mockUseAzureMonitor = jest.fn();
 const mockClient = jest.fn();
@@ -51,7 +58,7 @@ it('keeps the manual client isolated from the global telemetry provider', async 
   else process.env.OTEL_RESOURCE_ATTRIBUTES = originalResourceAttributes;
 });
 
-it('redacts signed URLs and carries request identity, limiter outcomes, and W3C correlation', () => {
+it('redacts signed URLs and carries request identity, limiter outcomes, and W3C correlation', async () => {
   const script = `
     process.env.OTEL_SEMCONV_STABILITY_OPT_IN = 'http';
     process.env.APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL = 'true';
@@ -86,12 +93,13 @@ it('redacts signed URLs and carries request identity, limiter outcomes, and W3C 
     const net = require('net');
     const server = http.createServer((request, response) => {
       response.setHeader('X-HaloQuery-RateLimit-Outcome', 'would-block');
-      response.end('ok');
+      response.statusCode = 404;
+      response.end('not found');
     });
     server.listen(0, '127.0.0.1', () => {
       const request = net.connect(server.address().port, '127.0.0.1', () => {
         request.write([
-          'GET /test?sig=private-signature&kind=match HTTP/1.1',
+          'GET /proxy/skill.svc.halowaypoint.com/hi/matches/01234567-0123-0123-0123-0123456789ab/skill?sig=private-signature&kind=match HTTP/1.1',
           'Host: localhost',
           'Connection: close',
           'Cookie: ai_authUser=iGameLord',
@@ -133,4 +141,24 @@ it('redacts signed URLs and carries request identity, limiter outcomes, and W3C 
   expect(spans[0].attributes['enduser.id']).toBe('iGameLord');
   expect(spans[0].attributes['haloquery.identity.verified']).toBe(false);
   expect(spans[0].attributes['haloquery.ratelimit.outcome']).toBe('would-block');
+  expect(spans[0].attributes['url.path']).toContain('/matches/');
+
+  for (const level of [TelemetryLevel.Sampled, TelemetryLevel.FailuresOnly]) {
+    const exporter = new InMemorySpanExporter();
+    const provider = new TracerProvider({
+      spanProcessors: [
+        new TelemetryLevelProcessor(level, 1),
+        new SimpleSpanProcessor({ exporter }),
+      ],
+    });
+    provider
+      .getTracer('test')
+      .startSpan('incoming', { attributes: {
+        ...spans[0].attributes,
+        'haloquery.ratelimit.outcome': 'allowed',
+      } })
+      .end();
+    expect(exporter.getFinishedSpans()).toHaveLength(0);
+    await provider.shutdown();
+  }
 });
