@@ -51,12 +51,15 @@ it('keeps the manual client isolated from the global telemetry provider', async 
   else process.env.OTEL_RESOURCE_ATTRIBUTES = originalResourceAttributes;
 });
 
-it('redacts incoming signed URLs and preserves W3C trace correlation', () => {
+it('redacts signed URLs and carries request identity, limiter outcomes, and W3C correlation', () => {
   const script = `
     process.env.OTEL_SEMCONV_STABILITY_OPT_IN = 'http';
     process.env.APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL = 'true';
     process.env.APPLICATIONINSIGHTS_SDKSTATS_DISABLED = 'true';
     delete process.env.OTEL_TRACES_SAMPLER;
+    require('tsx/cjs');
+    const { httpRequestAttribution } = require('./request-attribution.ts');
+    const { TelemetryLevelProcessor } = require('./telemetry-level-processor.ts');
     const { useAzureMonitor } = require('@azure/monitor-opentelemetry');
     const spans = [];
     const collector = {
@@ -76,17 +79,22 @@ it('redacts incoming signed URLs and preserves W3C trace correlation', () => {
       enableStandardMetrics: false,
       tracesPerSecond: 0,
       samplingRatio: 1,
-      spanProcessors: [collector],
+      instrumentationOptions: { http: httpRequestAttribution },
+      spanProcessors: [new TelemetryLevelProcessor(3, 1), collector],
     });
     const http = require('http');
     const net = require('net');
-    const server = http.createServer((request, response) => response.end('ok'));
+    const server = http.createServer((request, response) => {
+      response.setHeader('X-HaloQuery-RateLimit-Outcome', 'would-block');
+      response.end('ok');
+    });
     server.listen(0, '127.0.0.1', () => {
       const request = net.connect(server.address().port, '127.0.0.1', () => {
         request.write([
           'GET /test?sig=private-signature&kind=match HTTP/1.1',
           'Host: localhost',
           'Connection: close',
+          'Cookie: ai_authUser=iGameLord',
           'traceparent: 00-1234567890abcdef1234567890abcdef-1234567890abcdef-01',
           '', '',
         ].join('\\r\\n'));
@@ -122,4 +130,7 @@ it('redacts incoming signed URLs and preserves W3C trace correlation', () => {
     'private-signature',
   );
   expect(spans[0].attributes['url.query']).toContain('kind=match');
+  expect(spans[0].attributes['enduser.id']).toBe('iGameLord');
+  expect(spans[0].attributes['haloquery.identity.verified']).toBe(false);
+  expect(spans[0].attributes['haloquery.ratelimit.outcome']).toBe('would-block');
 });

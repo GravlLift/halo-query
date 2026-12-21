@@ -9,10 +9,9 @@ const nextConfig = {
   env: {
     NEXT_PUBLIC_TELEMETRY_PLATFORM:
       process.env.NEXT_PUBLIC_TELEMETRY_PLATFORM ||
-      (process.env.VERCEL ? 'vercel' : 'unknown'),
+      'unknown',
     NEXT_PUBLIC_TELEMETRY_RELEASE:
       process.env.NEXT_PUBLIC_TELEMETRY_RELEASE ||
-      process.env.VERCEL_GIT_COMMIT_SHA ||
       'unknown',
   },
   transpilePackages: [

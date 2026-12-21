@@ -1,4 +1,4 @@
-import { Span, SpanStatusCode, TraceFlags } from '@opentelemetry/api';
+import { Span, SpanStatusCode, TraceFlags, type Context } from '@opentelemetry/api';
 import { ReadableSpan, SpanProcessor } from '@opentelemetry/sdk-trace';
 import {
   successSampleRate,
@@ -6,6 +6,7 @@ import {
   telemetryLevel,
 } from '../telemetry-level';
 import { config } from '../config';
+import { inheritRequestIdentity } from './request-attribution';
 
 // Determine if this process is running in a local developer environment.
 // Combines common environment flags and (if present) OTEL resource attributes
@@ -31,12 +32,6 @@ function isLocalDev(span?: ReadableSpan): boolean {
     process.env.AZURE_FUNCTIONS_ENVIRONMENT || ''
   ).toLowerCase();
   if (azFuncEnv === 'development') return true;
-
-  if (
-    process.env.VERCEL === '1' &&
-    (process.env.VERCEL_ENV || '').toLowerCase() === 'development'
-  )
-    return true;
 
   const appEnv = (
     process.env.APP_ENV ||
@@ -81,7 +76,8 @@ export class TelemetryLevelProcessor implements SpanProcessor {
   forceFlush(): Promise<void> {
     return Promise.resolve();
   }
-  onStart(span: Span): void {
+  onStart(span: Span, parentContext: Context): void {
+    inheritRequestIdentity(span, parentContext);
     span.setAttribute('deployment.platform', config.platform);
     span.setAttribute('service.version', config.release);
     if (this.level === TelemetryLevel.Sampled) {
@@ -89,6 +85,12 @@ export class TelemetryLevelProcessor implements SpanProcessor {
     }
   }
   onEnd(span: ReadableSpan): void {
+    const limiterOutcome = span.attributes['haloquery.ratelimit.outcome'];
+    if (
+      this.level !== TelemetryLevel.None &&
+      this.level !== TelemetryLevel.Local &&
+      (limiterOutcome === 'would-block' || limiterOutcome === 'blocked' || limiterOutcome === 'unavailable')
+    ) return;
     switch (this.level) {
       case TelemetryLevel.None: {
         span.spanContext().traceFlags = TraceFlags.NONE;

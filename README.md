@@ -31,7 +31,7 @@ This repository contains everything needed to run the web app on its own. It dep
 - **Telemetry & Monitoring**: `instrumentation.ts` conditionally registers server-side Application Insights + OpenTelemetry exporters when running in the Node.js runtime.
 - **Custom Middleware**: `middleware.ts` injects a required User-Agent header for the Spartan token endpoint.
 - **Theme & UI**: Chakra UI + Framer Motion + Lucide icons, dark/light theme via `next-themes`.
-- **Client Data Caching**: IndexedDB (`dexie`) + Redis/Upstash + Vercel KV for hybrid caching strategies.
+- **Client Data Caching**: IndexedDB (`dexie`) + Redis/Upstash for hybrid caching strategies.
 - **Query Builder (Experimental)**: Uses `@react-awesome-query-builder` to enable advanced filters (future expansion).
 
 ## Tech Stack
@@ -40,7 +40,7 @@ This repository contains everything needed to run the web app on its own. It dep
 | ------------- | -------------------------------------------------------------------------------------- |
 | Framework     | Next.js 15 (App Router), React 18                                                      |
 | Styling/UI    | Chakra UI, Emotion, Framer Motion, CSS Modules                                         |
-| Data / API    | `halo-infinite-api`, GravlLift helper libraries, `@upstash/redis`, `@vercel/kv`        |
+| Data / API    | `halo-infinite-api`, GravlLift helper libraries, `@upstash/redis`                      |
 | Observability | Azure Monitor OpenTelemetry, Application Insights Web & React SDK                      |
 | Auth          | MSAL (browser) + custom OAuth2 token acquisition via Halo endpoints + XSTS proxy flows |
 | Charts        | Chart.js + react-chartjs-2 + zoom/annotation plugins                                   |
@@ -65,7 +65,7 @@ package.json              # Scripts and dependencies
 
 - Node.js 18+ (align with Next.js 15 requirements) & npm 9+.
 - (Optional) Azure Application Insights resource for telemetry.
-- (Optional) Upstash / Vercel KV keys if you enable those cache paths.
+- Upstash Redis credentials for server-side caching.
 
 ### Install
 
@@ -173,8 +173,8 @@ Required/optional variables:
 | `NEXT_PUBLIC_APPLICATIONINSIGHTS_CONNECTION_STRING` | Yes                                                                                  | Application Insights connection string used by both server and client telemetry.                                                    |
 | `NEXT_PUBLIC_TELEMETRY_LEVEL`                       | Optional                                                                             | `0`: no dependencies/spans (default); `1`: local dependencies/spans; `2`: failures; `3`: all; `4`: sampled successes plus failures. |
 | `NEXT_PUBLIC_TELEMETRY_SUCCESS_SAMPLE_RATE`         | Optional                                                                             | Success sampling probability from `0` to `1`; defaults to `0.1` in level `4`.                                                       |
-| `NEXT_PUBLIC_TELEMETRY_PLATFORM`                    | Optional                                                                             | Build-time deployment label; inferred as `vercel` on Vercel, or set to `fly` in the Fly Docker build.                               |
-| `NEXT_PUBLIC_TELEMETRY_RELEASE`                     | Optional                                                                             | Build-time release label; inferred from `VERCEL_GIT_COMMIT_SHA` on Vercel.                                                          |
+| `NEXT_PUBLIC_TELEMETRY_PLATFORM`                    | Optional                                                                             | Build-time deployment label; set to `fly` in the Fly Docker build.                                                                  |
+| `NEXT_PUBLIC_TELEMETRY_RELEASE`                     | Optional                                                                             | Build-time release label; set to the Halo Query submodule commit by the Fly workflow.                                               |
 | `UPSTASH_REDIS_REST_URL`                            |
 | Yes                                                 | Upstash Redis REST URL used for server-side caching (gamertags, user lookups, etc.). |
 | `UPSTASH_REDIS_REST_TOKEN`                          | Yes                                                                                  | Upstash Redis REST token paired with the URL above.                                                                                 |
@@ -184,19 +184,72 @@ Required/optional variables:
 | `TWITCH_CLIENT_ID`                                  | Optional                                                                             | Twitch app client ID used by `/api/twitch-video` to align replay Twitch VODs by broadcast time.                                     |
 | `TWITCH_CLIENT_SECRET`                              | Optional                                                                             | Twitch app client secret paired with the ID above. Without both, Twitch VODs fall back to URL `t=` alignment.                       |
 
-### Telemetry and Hosting Comparisons
+### Request Limits And Upstream Throttling
 
-For comparable Fly and Vercel deployments, set `NEXT_PUBLIC_TELEMETRY_LEVEL=4`
-and the same `NEXT_PUBLIC_TELEMETRY_SUCCESS_SAMPLE_RATE` on both builds. Next.js
-embeds public settings at build time; changing them requires a rebuild. The Fly
-Docker build defaults to level `4` and a `0.1` rate. The workflow accepts the
-optional GitHub Actions variable `HALO_QUERY_TELEMETRY_SUCCESS_SAMPLE_RATE`
-and records the Halo Query submodule commit as the release. Vercel derives its
-platform and release from its build environment unless explicitly overridden.
+Fly requests use shared Upstash Redis sliding-window budgets keyed by a SHA-256
+digest of `Fly-Client-IP`. This assumes public requests arrive directly through
+Fly Proxy; `X-Forwarded-For` and browser-reported account identity are not trusted
+for enforcement. Fly supplies `FLY_APP_NAME`; without it, or without the client IP
+or Redis credentials, the limiter fails open. Redis errors and a 500 ms timeout
+also fail open, with an `unavailable` response diagnostic and rate-limited warning.
+No Redis calls are made for health checks, static assets, or CORS preflights.
+
+| Runtime Variable | Default | Purpose |
+| --- | --- | --- |
+| `RATE_LIMIT_MODE` | `observe` | `observe` records excess traffic without blocking; `enforce` returns 429; `off` disables checks. |
+| `RATE_LIMIT_PREFIX` | `halo-query:rate-limit:v1` | Shared Redis namespace; use a different prefix for staging or smoke tests. |
+| `RATE_LIMIT_PAGES_PER_MINUTE` | `60` | Per-IP minute budget for non-proxy dynamic requests, including API routes. |
+| `RATE_LIMIT_PAGES_PER_HOUR` | `1000` | Per-IP hourly budget for non-proxy dynamic requests. |
+| `RATE_LIMIT_PROXY_PER_MINUTE` | `2000` | Separate per-IP minute budget for `/proxy/*`. |
+| `RATE_LIMIT_PROXY_PER_HOUR` | `10000` | Separate per-IP hourly budget for `/proxy/*`. |
+
+The budgets are provisional. Observe normal traffic and shared-IP usage before
+setting `RATE_LIMIT_MODE=enforce` in Fly's runtime configuration. Both windows
+are checked for each eligible request, so account for Redis latency and usage
+costs. Counters are shared across machines and are not cleared by switching modes.
+This is application-level protection, not an edge DDoS filter. Fly concurrency
+settings still control per-machine load independently. Fly health checks use
+`GET /healthz` instead of consuming the root page's budget.
+
+Responses expose `X-HaloQuery-RateLimit-Mode`, `X-HaloQuery-RateLimit-Outcome`, and
+`X-HaloQuery-RateLimit-Bucket`; successful checks also include `X-RateLimit-*`
+budget headers. Enforced 429s are non-cacheable, include `Retry-After` in seconds,
+and provide a JSON message and `repository` URL pointing bulk users to
+https://github.com/GravlLift/halo-query to run their own instance. Self-hosting does
+not remove upstream Halo/Xbox API limits.
+
+The shared browser fetcher allows at most four concurrent requests and 128 queued
+requests per upstream host in each JavaScript context. A 429 pauses that host's
+queue, honoring numeric or HTTP-date `Retry-After` values when usable. Missing or
+invalid headers use 30/60/120-second exponential cooldowns with jitter. The shared
+request policy makes at most three retries. Aborted queued requests are removed;
+queue overflow returns a local 429 with a 30-second retry hint. Coordination is
+per tab or worker, not a global upstream concurrency guarantee.
+
+When server telemetry is enabled (level 2, 3, or 4), limiter outcomes `would-block`,
+`blocked`, and `unavailable` are retained even on otherwise successful or
+unsampled requests. For example:
+
+```kusto
+requests
+| where timestamp > ago(24h)
+| where tostring(customDimensions['deployment.platform']) == 'fly'
+| extend Outcome = tostring(customDimensions['haloquery.ratelimit.outcome']),
+		 Bucket = tostring(customDimensions['haloquery.ratelimit.bucket'])
+| where Outcome in ('would-block', 'blocked', 'unavailable')
+| summarize Requests = count() by bin(timestamp, 1h), Bucket, Outcome
+```
+
+### Telemetry Deployment
+
+Next.js embeds public telemetry settings at build time; changing them requires a
+rebuild. The Fly Docker build defaults to level `4` and a `0.1` success sample
+rate. The workflow accepts the optional GitHub Actions variable
+`HALO_QUERY_TELEMETRY_SUCCESS_SAMPLE_RATE` and records the Halo Query submodule
+commit as the release.
 The installed Application Insights Node SDK requires Node `22.23.4` or newer
-on the Node 22 release line; verify the runtime on each hosting provider when
-deploying. The parent repository documents its temporary HTTP instrumentation
-security override.
+on the Node 22 release line. The parent repository documents its temporary HTTP
+instrumentation security override.
 
 Level `4` keeps page views and unexpected failures, and selects successful server
 spans by trace ID and successful browser dependencies and events by browser page
@@ -208,6 +261,17 @@ application's dependency instrumentation. Other SDK fields and manually tracked
 events can still contain identifiers or error details; review them separately.
 The browser SDK also polls Microsoft's service-notification configuration by
 default; this is separate from application telemetry and remains enabled.
+
+The browser persists its sanitized gamertag in the Application Insights
+`ai_authUser` first-party cookie. Incoming server request spans map it to
+`user_AuthenticatedId`, and child spans inherit it through request context.
+Attribution starts on subsequent requests after the browser establishes the
+identity, and clearing the browser's authenticated telemetry context removes the
+cookie. The cookie is stripped before proxy forwarding. These spans include
+`haloquery.identity.source=client-cookie` and `haloquery.identity.verified=false`:
+this is spoofable diagnostic attribution, not proof of authentication, and is
+never used for quotas or authorization. Existing manual server telemetry clients
+do not automatically inherit this span attribution.
 
 Leaderboard worker failures include an allowlisted operation, worker attempt
 count, call ID, and restart count. IndexedDB failures include an allowlisted
@@ -260,10 +324,6 @@ Original JSON is preserved. Identical JSON under the same filename is skipped (w
 The contribution endpoint is intentionally public and bounds individual request sizes. Configure hosting-level rate limiting or bot protection before exposing it broadly. It does not accept raw captures or unknown export fields. No Azure credentials are sent to the browser.
 
 Storage SDK reference: https://learn.microsoft.com/en-us/azure/storage/blobs/storage-blob-upload-javascript
-
-Notes
-
-- Vercel KV compatibility: the code also accepts `KV_REST_API_URL` and `KV_REST_API_TOKEN` as fallbacks for the Upstash variables. If you deploy on Vercel with KV, you can set either the Upstash names or the KV names.
 
 ## Contributing
 

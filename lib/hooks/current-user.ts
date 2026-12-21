@@ -17,7 +17,7 @@ export function useCurrentUserGamertag() {
 
   if (xboxXstsTicket) {
     const gamertag = xboxXstsTicket.DisplayClaims.xui[0].gtg as string;
-    appInsights.setAuthenticatedUserContext(gamertag.replace(/[,;=| ]+/g, '_'));
+    appInsights.setAuthenticatedUserContext(gamertag.replace(/[,;=| ]+/g, '_'), undefined, true);
     return gamertag;
   } else {
     appInsights.clearAuthenticatedUserContext();
