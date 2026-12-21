@@ -218,13 +218,14 @@ and provide a JSON message and `repository` URL pointing bulk users to
 https://github.com/GravlLift/halo-query to run their own instance. Self-hosting does
 not remove upstream Halo/Xbox API limits.
 
-The shared browser fetcher allows at most four concurrent requests and 128 queued
-requests per upstream host in each JavaScript context. A 429 pauses that host's
-queue, honoring numeric or HTTP-date `Retry-After` values when usable. Missing or
-invalid headers use 30/60/120-second exponential cooldowns with jitter. The shared
-request policy makes at most three retries. Aborted queued requests are removed;
-queue overflow returns a local 429 with a 30-second retry hint. Coordination is
-per tab or worker, not a global upstream concurrency guarantee.
+The browser fetcher allows eight concurrent requests and 128 queued requests per
+upstream host in each tab or worker. A 429 pauses that host's queue for the
+positive `Retry-After` interval (seconds or HTTP date). Without a usable hint,
+the delay starts at one second and doubles up to 30 seconds, plus up to 25% jitter.
+After the delay and outstanding requests finish, one queued request tests recovery.
+Another 429 extends the pause; a non-429 response restores normal concurrency.
+The shared request policy retries a throttled operation at most three times.
+Aborted requests leave the queue, and queue overflow returns a local 429.
 
 When server telemetry is enabled (level 2, 3, or 4), limiter outcomes `would-block`,
 `blocked`, and `unavailable` are retained even on otherwise successful or

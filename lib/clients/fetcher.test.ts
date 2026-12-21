@@ -26,7 +26,7 @@ describe('coordinated fetcher', () => {
     const queued = fetcher('https://example.com/second');
     await fetcher('https://other.example.com/first');
     expect(send).toHaveBeenCalledTimes(2);
-    await jest.advanceTimersByTimeAsync(29_999);
+    await jest.advanceTimersByTimeAsync(999);
     expect(send).toHaveBeenCalledTimes(2);
     await jest.advanceTimersByTimeAsync(1);
     await queued;
@@ -59,20 +59,46 @@ describe('coordinated fetcher', () => {
     expect(send).toHaveBeenCalledTimes(2);
   });
 
-  it('allows at most four concurrent requests to each upstream host', async () => {
+  it('sends one recovery probe, backs off again on 429, then drains the queue', async () => {
     const releases: Array<(response: Response) => void> = [];
     const send = jest.fn(
       () => new Promise<Response>((resolve) => releases.push(resolve)),
     );
     const fetcher = createThrottledFetcher(send);
-    const pending = Array.from({ length: 5 }, () =>
+    const pending = Array.from({ length: 12 }, () =>
       fetcher('https://example.com/test'),
     );
     await jest.advanceTimersByTimeAsync(0);
-    expect(send).toHaveBeenCalledTimes(4);
+    for (const release of releases.splice(0))
+      release(new Response(null, { status: 429 }));
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(send).toHaveBeenCalledTimes(9);
+    releases.shift()?.(new Response(null, { status: 429 }));
+    await jest.advanceTimersByTimeAsync(1999);
+    expect(send).toHaveBeenCalledTimes(9);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(send).toHaveBeenCalledTimes(10);
     releases.shift()?.(new Response());
     await jest.advanceTimersByTimeAsync(0);
-    expect(send).toHaveBeenCalledTimes(5);
+    expect(send).toHaveBeenCalledTimes(12);
+    for (const release of releases) release(new Response());
+    await Promise.all(pending);
+  });
+
+  it('allows at most eight concurrent requests to each healthy upstream host', async () => {
+    const releases: Array<(response: Response) => void> = [];
+    const send = jest.fn(
+      () => new Promise<Response>((resolve) => releases.push(resolve)),
+    );
+    const fetcher = createThrottledFetcher(send);
+    const pending = Array.from({ length: 9 }, () =>
+      fetcher('https://example.com/test'),
+    );
+    await jest.advanceTimersByTimeAsync(0);
+    expect(send).toHaveBeenCalledTimes(8);
+    releases.shift()?.(new Response());
+    await jest.advanceTimersByTimeAsync(0);
+    expect(send).toHaveBeenCalledTimes(9);
     for (const release of releases) release(new Response());
     await Promise.all(pending);
   });

@@ -70,20 +70,21 @@ export function createThrottledFetcher(
     if (current.queue.length >= 128) {
       return new Response(null, {
         status: 429,
-        headers: { 'Retry-After': '30', 'Cache-Control': 'no-store' },
+        headers: { 'Cache-Control': 'no-store' },
       });
     }
 
     const pump = () => {
       if (current.timer) clearTimeout(current.timer);
       current.timer = undefined;
-      if (!current.queue.length || current.active >= 4) return;
+      const concurrency = current.attempt > 0 ? 1 : 8;
+      if (!current.queue.length || current.active >= concurrency) return;
       const delay = current.until - Date.now();
       if (delay > 0) {
         current.timer = setTimeout(pump, delay);
         return;
       }
-      while (current.active < 4 && current.queue.length) {
+      while (current.active < concurrency && current.queue.length) {
         current.active++;
         current.queue.shift()?.();
       }
@@ -109,9 +110,10 @@ export function createThrottledFetcher(
 
     try {
       signal?.throwIfAborted();
+      const probing = current.attempt > 0 && current.until <= Date.now();
       const response = await send(url, init);
       if (response.status === 429) {
-        if (current.until <= Date.now()) current.attempt++;
+        if (!current.attempt || probing) current.attempt++;
         current.until = Math.max(
           current.until,
           Date.now() +
@@ -120,8 +122,9 @@ export function createThrottledFetcher(
               response.headers.get('Retry-After'),
             ),
         );
-      } else if (response.ok && current.until <= Date.now()) {
+      } else if (probing) {
         current.attempt = 0;
+        current.until = 0;
       }
       return response;
     } finally {

@@ -24,10 +24,11 @@ describe('throttled request policy', () => {
 
   it('backs off exponentially and adds jitter without shortening server delays', () => {
     jest.spyOn(Math, 'random').mockReturnValue(0.5);
-    expect(throttledRetryDelay(1, null)).toBe(33_750);
-    expect(throttledRetryDelay(2, null)).toBe(67_500);
-    expect(throttledRetryDelay(8, null)).toBe(135_000);
-    expect(throttledRetryDelay(1, '180')).toBe(195_000);
+    expect(throttledRetryDelay(1, null)).toBe(1125);
+    expect(throttledRetryDelay(2, 'invalid')).toBe(2250);
+    expect(throttledRetryDelay(3, '0')).toBe(4500);
+    expect(throttledRetryDelay(8, null)).toBe(33_750);
+    expect(throttledRetryDelay(1, '180')).toBe(180_000);
   });
 
   it('stops after three retries when the upstream never recovers', async () => {
