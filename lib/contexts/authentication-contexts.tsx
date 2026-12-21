@@ -23,7 +23,7 @@ import {
 import { appInsights } from '../application-insights/client';
 import { fetcher } from '../clients/fetcher';
 import { localStorageEvent } from '../local-storage/event-based-localstorage';
-import { waypointXboxRequestPolicy } from '../request-policy';
+import { fetchWithThrottleRetries } from '../request-policy';
 import { XboxLiveError } from './xbox-live-error';
 
 const scopes = ['Xboxlive.signin'];
@@ -84,8 +84,8 @@ const msalInstance = new PublicClientApplication({
     },
     networkClient: {
       async sendGetRequestAsync(url, options) {
-        const response = await waypointXboxRequestPolicy.execute(() =>
-          fetcher(url, { ...options, method: 'GET' })
+        const response = await fetchWithThrottleRetries(() =>
+          fetcher(url, { ...options, method: 'GET' }),
         );
         return {
           headers: getHeaderDict(response.headers),
@@ -94,8 +94,8 @@ const msalInstance = new PublicClientApplication({
         };
       },
       async sendPostRequestAsync(url, options) {
-        const response = await waypointXboxRequestPolicy.execute(() =>
-          fetcher(url, { ...options, method: 'POST' })
+        const response = await fetchWithThrottleRetries(() =>
+          fetcher(url, { ...options, method: 'POST' }),
         );
         return {
           headers: getHeaderDict(response.headers),
@@ -117,7 +117,7 @@ interface AuthenticationContextValue {
     abort: ((reason?: unknown) => void) | undefined;
   } | null;
   requireInteraction: (
-    e?: NonNullable<AuthenticationContextValue['interaction']>['authError']
+    e?: NonNullable<AuthenticationContextValue['interaction']>['authError'],
   ) => Promise<never>;
   msalInstance: {
     getAllAccounts: () => Promise<AccountInfo[]>;
@@ -125,14 +125,14 @@ interface AuthenticationContextValue {
 }
 
 const AuthenticationContext = createContext<AuthenticationContextValue | null>(
-  null
+  null,
 );
 
 export function useAuthentication(): AuthenticationContextValue {
   const context = useContext(AuthenticationContext);
   if (!context) {
     throw new Error(
-      'useAuthentication must be used within an AuthenticationProvider'
+      'useAuthentication must be used within an AuthenticationProvider',
     );
   }
   return context;
@@ -152,7 +152,7 @@ export function AuthenticationProvider({ children }: { children: ReactNode }) {
         }
 
         throw e;
-      })
+      }),
   );
 
   const redirect = useCallback(async () => {
@@ -166,7 +166,7 @@ export function AuthenticationProvider({ children }: { children: ReactNode }) {
 
   const requireInteraction = useCallback(
     (
-      e?: NonNullable<AuthenticationContextValue['interaction']>['authError']
+      e?: NonNullable<AuthenticationContextValue['interaction']>['authError'],
     ) => {
       const promise = new ResolvablePromise<never>();
       setInteraction({
@@ -181,7 +181,7 @@ export function AuthenticationProvider({ children }: { children: ReactNode }) {
       });
       return promise;
     },
-    [setInteraction]
+    [setInteraction],
   );
 
   const tokenPromise = useRef<Promise<string> | null>(null);

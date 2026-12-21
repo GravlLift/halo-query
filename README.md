@@ -219,13 +219,17 @@ https://github.com/GravlLift/halo-query to run their own instance. Self-hosting 
 not remove upstream Halo/Xbox API limits.
 
 The browser fetcher allows eight concurrent requests and 128 queued requests per
-upstream host in each tab or worker. A 429 pauses that host's queue for the
-positive `Retry-After` interval (seconds or HTTP date). Without a usable hint,
-the delay starts at one second and doubles up to 30 seconds, plus up to 25% jitter.
-After the delay and outstanding requests finish, one queued request tests recovery.
-Another 429 extends the pause; a non-429 response restores normal concurrency.
-The shared request policy retries a throttled operation at most three times.
-Aborted requests leave the queue, and queue overflow returns a local 429.
+upstream host in each tab or worker. Known self and other-player match-history
+requests have separate cooldowns; other targets share a host-wide cooldown. If
+the caller's XUID is unavailable, match history uses the host-wide cooldown too.
+A 429 pauses its cooldown bucket for the `Retry-After` interval (seconds or HTTP
+date), including zero. Without a usable hint, the delay starts at one second and
+doubles up to 30 seconds, plus up to 25% jitter. After the delay and outstanding
+requests in that bucket finish, one queued request tests recovery. Another 429
+extends the pause; a non-429 response restores normal concurrency for that bucket.
+The shared request policy retries a throttled operation at most three times,
+including MSAL network requests. Aborted requests leave the queue, and queue
+overflow returns a local 429.
 
 When server telemetry is enabled (level 2, 3, or 4), limiter outcomes `would-block`,
 `blocked`, and `unavailable` are retained even on otherwise successful or
@@ -239,6 +243,38 @@ requests
 		 Bucket = tostring(customDimensions['haloquery.ratelimit.bucket'])
 | where Outcome in ('would-block', 'blocked', 'unavailable')
 | summarize Requests = count() by bin(timestamp, 1h), Bucket, Outcome
+```
+
+### Waypoint Throttling Telemetry
+
+At telemetry levels 2-4, the browser fetcher emits `WaypointThrottled` for each
+Waypoint HTTP 429 and `WaypointRecovered` for the next matching 2xx request
+started after the last 429. Neither event uses success sampling. No extra requests
+are sent to Waypoint. Local queue overflows and requests outside this fetcher are
+not counted. `source` uses the proxy's limiter outcome: `halo-query` for a local
+block, `upstream` for a forwarded request, `unknown` without a recognized marker.
+`relationship` compares the cached Xbox XUID with explicit request targets;
+missing identity, gamertag-only and untargeted requests are `unknown`.
+
+Matching uses the method, exact URL, source and cached caller in memory only
+(128 episodes, ten minutes, per fetcher). The event payload adds no raw headers,
+URLs or player IDs. Standard SDK user/session context still applies. `queueMs`
+measures fetcher wait and `networkMs` measures time to response headers, including
+the proxy. `recoveryMs` includes client backoff and idle time from the first 429;
+it is not a server reset time. Unretried requests may never record a recovery.
+`usable` means a nonnegative parsed wait, not a guarantee the next request succeeds.
+
+```kusto
+customEvents
+| where timestamp > ago(7d) and name in ('WaypointThrottled', 'WaypointRecovered')
+| extend Source=tostring(customDimensions.source), Endpoint=tostring(customDimensions.endpoint),
+		 Relationship=tostring(customDimensions.relationship), Hint=tostring(customDimensions.retryAfter)
+| summarize Responses429=countif(name == 'WaypointThrottled'), Usable=countif(Hint == 'usable'),
+			Missing=countif(Hint == 'missing'), Invalid=countif(Hint == 'invalid'),
+			Recoveries=countif(name == 'WaypointRecovered'),
+			MedianRecoveryMs=percentile(todouble(customMeasurements.recoveryMs), 50)
+  by Source, Endpoint, Relationship
+| order by Responses429 desc
 ```
 
 ### Telemetry Deployment

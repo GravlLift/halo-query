@@ -170,7 +170,9 @@ if (config.connectionString) {
     if (
       telemetryLevel === TelemetryLevel.Sampled &&
       !sampleSuccesses &&
-      item.baseType === 'EventData'
+      item.baseType === 'EventData' &&
+      item.baseData?.name !== 'WaypointThrottled' &&
+      item.baseData?.name !== 'WaypointRecovered'
     )
       return false;
   });
