@@ -194,14 +194,14 @@ or Redis credentials, the limiter fails open. Redis errors and a 500 ms timeout
 also fail open, with an `unavailable` response diagnostic and rate-limited warning.
 No Redis calls are made for health checks, static assets, or CORS preflights.
 
-| Runtime Variable | Default | Purpose |
-| --- | --- | --- |
-| `RATE_LIMIT_MODE` | `observe` | `observe` records excess traffic without blocking; `enforce` returns 429; `off` disables checks. |
-| `RATE_LIMIT_PREFIX` | `halo-query:rate-limit:v1` | Shared Redis namespace; use a different prefix for staging or smoke tests. |
-| `RATE_LIMIT_PAGES_PER_MINUTE` | `60` | Per-IP minute budget for non-proxy dynamic requests, including API routes. |
-| `RATE_LIMIT_PAGES_PER_HOUR` | `1000` | Per-IP hourly budget for non-proxy dynamic requests. |
-| `RATE_LIMIT_PROXY_PER_MINUTE` | `2000` | Separate per-IP minute budget for `/proxy/*`. |
-| `RATE_LIMIT_PROXY_PER_HOUR` | `10000` | Separate per-IP hourly budget for `/proxy/*`. |
+| Runtime Variable              | Default                    | Purpose                                                                                          |
+| ----------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------ |
+| `RATE_LIMIT_MODE`             | `observe`                  | `observe` records excess traffic without blocking; `enforce` returns 429; `off` disables checks. |
+| `RATE_LIMIT_PREFIX`           | `halo-query:rate-limit:v1` | Shared Redis namespace; use a different prefix for staging or smoke tests.                       |
+| `RATE_LIMIT_PAGES_PER_MINUTE` | `60`                       | Per-IP minute budget for non-proxy dynamic requests, including API routes.                       |
+| `RATE_LIMIT_PAGES_PER_HOUR`   | `1000`                     | Per-IP hourly budget for non-proxy dynamic requests.                                             |
+| `RATE_LIMIT_PROXY_PER_MINUTE` | `2000`                     | Separate per-IP minute budget for `/proxy/*`.                                                    |
+| `RATE_LIMIT_PROXY_PER_HOUR`   | `10000`                    | Separate per-IP hourly budget for `/proxy/*`.                                                    |
 
 The budgets are provisional. Observe normal traffic and shared-IP usage before
 setting `RATE_LIMIT_MODE=enforce` in Fly's runtime configuration. Both windows

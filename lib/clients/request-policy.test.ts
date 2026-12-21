@@ -14,7 +14,9 @@ describe('throttled request policy', () => {
   it('accepts seconds and HTTP dates but rejects unusable headers', () => {
     const now = Date.parse('2026-12-21T00:00:00Z');
     expect(retryAfterMilliseconds('30', now)).toBe(30_000);
-    expect(retryAfterMilliseconds('Mon, 21 Dec 2026 00:01:00 GMT', now)).toBe(60_000);
+    expect(retryAfterMilliseconds('Mon, 21 Dec 2026 00:01:00 GMT', now)).toBe(
+      60_000,
+    );
     expect(retryAfterMilliseconds(null, now)).toBeUndefined();
     expect(retryAfterMilliseconds('invalid', now)).toBeUndefined();
     expect(retryAfterMilliseconds('-1', now)).toBeUndefined();

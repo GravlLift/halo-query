@@ -5,11 +5,18 @@ import type { HttpInstrumentationConfig } from '@opentelemetry/instrumentation-h
 const identities = new WeakMap<Span, string>();
 
 export function telemetryIdentity(cookie: string | undefined) {
-  const entry = cookie?.split(';').map((part) => part.trim()).find((part) => part.startsWith('ai_authUser='));
+  const entry = cookie
+    ?.split(';')
+    .map((part) => part.trim())
+    .find((part) => part.startsWith('ai_authUser='));
   if (!entry) return undefined;
   try {
-    const identity = decodeURIComponent(entry.slice('ai_authUser='.length)).split('|')[0];
-    return /^[^,;=|\s\x00-\x1f\x7f]{1,128}$/u.test(identity) ? identity : undefined;
+    const identity = decodeURIComponent(
+      entry.slice('ai_authUser='.length),
+    ).split('|')[0];
+    return /^[^,;=|\s\x00-\x1f\x7f]{1,128}$/u.test(identity)
+      ? identity
+      : undefined;
   } catch {
     return undefined;
   }
@@ -40,7 +47,8 @@ export const httpRequestAttribution: HttpInstrumentationConfig = {
     response.once('finish', () => {
       for (const field of ['mode', 'outcome', 'bucket']) {
         const value = response.getHeader(`x-haloquery-ratelimit-${field}`);
-        if (typeof value === 'string') span.setAttribute(`haloquery.ratelimit.${field}`, value);
+        if (typeof value === 'string')
+          span.setAttribute(`haloquery.ratelimit.${field}`, value);
       }
     });
   },

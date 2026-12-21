@@ -1,4 +1,9 @@
-import { Span, SpanStatusCode, TraceFlags, type Context } from '@opentelemetry/api';
+import {
+  Span,
+  SpanStatusCode,
+  TraceFlags,
+  type Context,
+} from '@opentelemetry/api';
 import { ReadableSpan, SpanProcessor } from '@opentelemetry/sdk-trace';
 import {
   successSampleRate,
@@ -90,8 +95,11 @@ export class TelemetryLevelProcessor implements SpanProcessor {
     if (
       this.level !== TelemetryLevel.None &&
       this.level !== TelemetryLevel.Local &&
-      (limiterOutcome === 'would-block' || limiterOutcome === 'blocked' || limiterOutcome === 'unavailable')
-    ) return;
+      (limiterOutcome === 'would-block' ||
+        limiterOutcome === 'blocked' ||
+        limiterOutcome === 'unavailable')
+    )
+      return;
     switch (this.level) {
       case TelemetryLevel.None: {
         span.spanContext().traceFlags = TraceFlags.NONE;

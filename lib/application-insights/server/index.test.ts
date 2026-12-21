@@ -140,7 +140,9 @@ it('redacts signed URLs and carries request identity, limiter outcomes, and W3C 
   expect(spans[0].attributes['url.query']).toContain('kind=match');
   expect(spans[0].attributes['enduser.id']).toBe('iGameLord');
   expect(spans[0].attributes['haloquery.identity.verified']).toBe(false);
-  expect(spans[0].attributes['haloquery.ratelimit.outcome']).toBe('would-block');
+  expect(spans[0].attributes['haloquery.ratelimit.outcome']).toBe(
+    'would-block',
+  );
   expect(spans[0].attributes['url.path']).toContain('/matches/');
 
   for (const level of [TelemetryLevel.Sampled, TelemetryLevel.FailuresOnly]) {
@@ -153,10 +155,12 @@ it('redacts signed URLs and carries request identity, limiter outcomes, and W3C 
     });
     provider
       .getTracer('test')
-      .startSpan('incoming', { attributes: {
-        ...spans[0].attributes,
-        'haloquery.ratelimit.outcome': 'allowed',
-      } })
+      .startSpan('incoming', {
+        attributes: {
+          ...spans[0].attributes,
+          'haloquery.ratelimit.outcome': 'allowed',
+        },
+      })
       .end();
     expect(exporter.getFinishedSpans()).toHaveLength(0);
     await provider.shutdown();

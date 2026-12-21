@@ -44,13 +44,16 @@ export function remapUrlForProxy(rawUrl: string) {
 export function createThrottledFetcher(
   send: typeof fetch = (...args) => fetch(...args),
 ): FetchFunction {
-  const hosts = new Map<string, {
-    active: number;
-    until: number;
-    attempt: number;
-    queue: Array<() => void>;
-    timer?: ReturnType<typeof setTimeout>;
-  }>();
+  const hosts = new Map<
+    string,
+    {
+      active: number;
+      until: number;
+      attempt: number;
+      queue: Array<() => void>;
+      timer?: ReturnType<typeof setTimeout>;
+    }
+  >();
 
   return async (input, init) => {
     const url = remapUrlForProxy(getUrl(input));
@@ -61,7 +64,8 @@ export function createThrottledFetcher(
       hosts.set(host, state);
     }
     const current = state;
-    const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+    const signal =
+      init?.signal ?? (input instanceof Request ? input.signal : undefined);
     signal?.throwIfAborted();
     if (current.queue.length >= 128) {
       return new Response(null, {
@@ -110,7 +114,11 @@ export function createThrottledFetcher(
         if (current.until <= Date.now()) current.attempt++;
         current.until = Math.max(
           current.until,
-          Date.now() + throttledRetryDelay(current.attempt, response.headers.get('Retry-After')),
+          Date.now() +
+            throttledRetryDelay(
+              current.attempt,
+              response.headers.get('Retry-After'),
+            ),
         );
       } else if (response.ok && current.until <= Date.now()) {
         current.attempt = 0;

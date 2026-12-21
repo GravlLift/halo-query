@@ -17,7 +17,8 @@ describe('coordinated fetcher', () => {
   });
 
   it('pauses queued calls to a throttled host without blocking other hosts', async () => {
-    const send = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>()
+    const send = jest
+      .fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>()
       .mockResolvedValueOnce(new Response(null, { status: 429 }))
       .mockImplementation(async () => new Response(null, { status: 200 }));
     const fetcher = createThrottledFetcher(send);
@@ -33,15 +34,21 @@ describe('coordinated fetcher', () => {
   });
 
   it('honors server delays and cancels calls while they are waiting', async () => {
-    const send = jest.fn().mockResolvedValue(new Response(null, {
-      status: 429,
-      headers: { 'Retry-After': '60' },
-    }));
+    const send = jest.fn().mockResolvedValue(
+      new Response(null, {
+        status: 429,
+        headers: { 'Retry-After': '60' },
+      }),
+    );
     const fetcher = createThrottledFetcher(send);
     await fetcher('https://example.com/first');
     const controller = new AbortController();
-    const cancelled = fetcher('https://example.com/cancel', { signal: controller.signal });
-    const rejection = expect(cancelled).rejects.toMatchObject({ name: 'AbortError' });
+    const cancelled = fetcher('https://example.com/cancel', {
+      signal: controller.signal,
+    });
+    const rejection = expect(cancelled).rejects.toMatchObject({
+      name: 'AbortError',
+    });
     controller.abort();
     await rejection;
     const queued = fetcher('https://example.com/next');
@@ -54,9 +61,13 @@ describe('coordinated fetcher', () => {
 
   it('allows at most four concurrent requests to each upstream host', async () => {
     const releases: Array<(response: Response) => void> = [];
-    const send = jest.fn(() => new Promise<Response>((resolve) => releases.push(resolve)));
+    const send = jest.fn(
+      () => new Promise<Response>((resolve) => releases.push(resolve)),
+    );
     const fetcher = createThrottledFetcher(send);
-    const pending = Array.from({ length: 5 }, () => fetcher('https://example.com/test'));
+    const pending = Array.from({ length: 5 }, () =>
+      fetcher('https://example.com/test'),
+    );
     await jest.advanceTimersByTimeAsync(0);
     expect(send).toHaveBeenCalledTimes(4);
     releases.shift()?.(new Response());

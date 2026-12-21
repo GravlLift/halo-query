@@ -12,12 +12,16 @@ import { useHaloCaches } from '../contexts/halo-caches-context';
 
 export function useCurrentUserGamertag() {
   const xboxXstsTicket = useReadLocalStorage<XboxTicket>(
-    'xbox.xstsTicket.' + RelyingParty.Xbox
+    'xbox.xstsTicket.' + RelyingParty.Xbox,
   );
 
   if (xboxXstsTicket) {
     const gamertag = xboxXstsTicket.DisplayClaims.xui[0].gtg as string;
-    appInsights.setAuthenticatedUserContext(gamertag.replace(/[,;=| ]+/g, '_'), undefined, true);
+    appInsights.setAuthenticatedUserContext(
+      gamertag.replace(/[,;=| ]+/g, '_'),
+      undefined,
+      true,
+    );
     return gamertag;
   } else {
     appInsights.clearAuthenticatedUserContext();

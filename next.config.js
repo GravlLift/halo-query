@@ -8,11 +8,9 @@ const nextConfig = {
   output: 'standalone',
   env: {
     NEXT_PUBLIC_TELEMETRY_PLATFORM:
-      process.env.NEXT_PUBLIC_TELEMETRY_PLATFORM ||
-      'unknown',
+      process.env.NEXT_PUBLIC_TELEMETRY_PLATFORM || 'unknown',
     NEXT_PUBLIC_TELEMETRY_RELEASE:
-      process.env.NEXT_PUBLIC_TELEMETRY_RELEASE ||
-      'unknown',
+      process.env.NEXT_PUBLIC_TELEMETRY_RELEASE || 'unknown',
   },
   transpilePackages: [
     '@gravllift/utilities',
