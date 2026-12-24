@@ -58,12 +58,15 @@ it('keeps the manual client isolated from the global telemetry provider', async 
   else process.env.OTEL_RESOURCE_ATTRIBUTES = originalResourceAttributes;
 });
 
-it('redacts incoming signed URLs and preserves W3C trace correlation', async () => {
+it('redacts signed URLs and carries request identity, limiter outcomes, and W3C correlation', async () => {
   const script = `
     process.env.OTEL_SEMCONV_STABILITY_OPT_IN = 'http';
     process.env.APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL = 'true';
     process.env.APPLICATIONINSIGHTS_SDKSTATS_DISABLED = 'true';
     delete process.env.OTEL_TRACES_SAMPLER;
+    require('tsx/cjs');
+    const { httpRequestAttribution } = require('./request-attribution.ts');
+    const { TelemetryLevelProcessor } = require('./telemetry-level-processor.ts');
     const { useAzureMonitor } = require('@azure/monitor-opentelemetry');
     const spans = [];
     const collector = {
@@ -83,11 +86,13 @@ it('redacts incoming signed URLs and preserves W3C trace correlation', async () 
       enableStandardMetrics: false,
       tracesPerSecond: 0,
       samplingRatio: 1,
-      spanProcessors: [collector],
+      instrumentationOptions: { http: httpRequestAttribution },
+      spanProcessors: [new TelemetryLevelProcessor(3, 1), collector],
     });
     const http = require('http');
     const net = require('net');
     const server = http.createServer((request, response) => {
+      response.setHeader('X-HaloQuery-RateLimit-Outcome', 'would-block');
       response.statusCode = 404;
       response.end('not found');
     });
@@ -97,6 +102,7 @@ it('redacts incoming signed URLs and preserves W3C trace correlation', async () 
           'GET /proxy/skill.svc.halowaypoint.com/hi/matches/01234567-0123-0123-0123-0123456789ab/skill?sig=private-signature&kind=match HTTP/1.1',
           'Host: localhost',
           'Connection: close',
+          'Cookie: ai_authUser=iGameLord',
           'traceparent: 00-1234567890abcdef1234567890abcdef-1234567890abcdef-01',
           '', '',
         ].join('\\r\\n'));
@@ -132,6 +138,11 @@ it('redacts incoming signed URLs and preserves W3C trace correlation', async () 
     'private-signature',
   );
   expect(spans[0].attributes['url.query']).toContain('kind=match');
+  expect(spans[0].attributes['enduser.id']).toBe('iGameLord');
+  expect(spans[0].attributes['haloquery.identity.verified']).toBe(false);
+  expect(spans[0].attributes['haloquery.ratelimit.outcome']).toBe(
+    'would-block',
+  );
   expect(spans[0].attributes['url.path']).toContain('/matches/');
 
   for (const level of [TelemetryLevel.Sampled, TelemetryLevel.FailuresOnly]) {
@@ -144,7 +155,12 @@ it('redacts incoming signed URLs and preserves W3C trace correlation', async () 
     });
     provider
       .getTracer('test')
-      .startSpan('incoming', { attributes: spans[0].attributes })
+      .startSpan('incoming', {
+        attributes: {
+          ...spans[0].attributes,
+          'haloquery.ratelimit.outcome': 'allowed',
+        },
+      })
       .end();
     expect(exporter.getFinishedSpans()).toHaveLength(0);
     await provider.shutdown();

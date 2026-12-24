@@ -4,6 +4,7 @@ import { UndiciInstrumentation } from '@opentelemetry/instrumentation-undici';
 import * as appInsights from 'applicationinsights';
 import { TelemetryLevelProcessor } from './telemetry-level-processor';
 import { config } from '../config';
+import { httpRequestAttribution } from './request-attribution';
 
 // Ensure initialization runs only once per Node.js process (dev HMR safe)
 const globalKey = '__azureMonitorInitialized__';
@@ -29,7 +30,7 @@ if (config.connectionString && !g[globalKey]) {
     samplingRatio: 1,
     spanProcessors: [new TelemetryLevelProcessor()],
     instrumentationOptions: {
-      http: { enabled: true },
+      http: httpRequestAttribution,
       azureSdk: { enabled: true },
     },
     enableLiveMetrics: true,

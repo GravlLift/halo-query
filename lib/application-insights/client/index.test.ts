@@ -88,6 +88,14 @@ it('attaches sanitized breadcrumbs to failures while dropping unsampled successe
     mockTelemetryInitializers[0]({ baseType: 'PageviewData' }),
   ).toBeUndefined();
   expect(mockTelemetryInitializers[0]({ baseType: 'EventData' })).toBe(false);
+  for (const name of ['WaypointThrottled', 'WaypointRecovered']) {
+    expect(
+      mockTelemetryInitializers[0]({
+        baseType: 'EventData',
+        baseData: { name },
+      }),
+    ).toBeUndefined();
+  }
 });
 
 it('suppresses expected skill 404s in sampled mode', () => {

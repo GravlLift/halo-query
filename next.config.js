@@ -8,12 +8,9 @@ const nextConfig = {
   output: 'standalone',
   env: {
     NEXT_PUBLIC_TELEMETRY_PLATFORM:
-      process.env.NEXT_PUBLIC_TELEMETRY_PLATFORM ||
-      (process.env.VERCEL ? 'vercel' : 'unknown'),
+      process.env.NEXT_PUBLIC_TELEMETRY_PLATFORM || 'unknown',
     NEXT_PUBLIC_TELEMETRY_RELEASE:
-      process.env.NEXT_PUBLIC_TELEMETRY_RELEASE ||
-      process.env.VERCEL_GIT_COMMIT_SHA ||
-      'unknown',
+      process.env.NEXT_PUBLIC_TELEMETRY_RELEASE || 'unknown',
   },
   transpilePackages: [
     '@gravllift/utilities',

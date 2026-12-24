@@ -9,6 +9,31 @@ import { TelemetryLevel } from '../telemetry-level';
 import { TelemetryLevelProcessor } from './telemetry-level-processor';
 
 describe('sampled telemetry', () => {
+  it.each([
+    [TelemetryLevel.FailuresOnly, 3],
+    [TelemetryLevel.Sampled, 3],
+    [TelemetryLevel.None, 0],
+  ])(
+    'retains limiter diagnostics at level %s without enabling disabled telemetry',
+    async (level, expected) => {
+      const exporter = new InMemorySpanExporter();
+      const provider = new TracerProvider({
+        spanProcessors: [
+          new TelemetryLevelProcessor(level, 0),
+          new SimpleSpanProcessor({ exporter }),
+        ],
+      });
+      const tracer = provider.getTracer('test');
+      for (const outcome of ['would-block', 'blocked', 'unavailable']) {
+        const span = tracer.startSpan(outcome);
+        span.setAttribute('http.response.status_code', 200);
+        span.setAttribute('haloquery.ratelimit.outcome', outcome);
+        span.end();
+      }
+      expect(exporter.getFinishedSpans()).toHaveLength(expected);
+      await provider.shutdown();
+    },
+  );
   it.each([TelemetryLevel.Sampled, TelemetryLevel.FailuresOnly])(
     'suppresses expected 404s using incoming url.path at telemetry level %s',
     async (level) => {
