@@ -12,7 +12,7 @@ async function run(path: string, headers?: HeadersInit) {
   return middleware(request, event);
 }
 
-describe('rate limiting middleware', () => {
+describe('middleware', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     jest
@@ -24,7 +24,7 @@ describe('rate limiting middleware', () => {
       });
   });
 
-  it('returns non-cacheable 429s with a usable Retry-After in enforcement mode', async () => {
+  it('does not consult the rate limiter for dynamic or proxy requests', async () => {
     jest
       .mocked(checkRateLimit)
       .mockResolvedValue({
@@ -34,36 +34,10 @@ describe('rate limiting middleware', () => {
         retryAfter: 45,
       });
     const response = await run('/proxy/halostats.svc.halowaypoint.com/test');
-    expect(response?.status).toBe(429);
-    expect(response?.headers.get('Retry-After')).toBe('45');
-    expect(response?.headers.get('Cache-Control')).toContain('no-store');
-    expect(response?.headers.get('X-HaloQuery-RateLimit-Outcome')).toBe(
-      'blocked',
-    );
-    expect(await response.json()).toMatchObject({
-      error: 'Too many requests',
-      repository: 'https://github.com/GravlLift/halo-query',
-      retryAfter: 45,
-      message: expect.stringContaining(
-        'run Halo Query locally or host your own instance',
-      ),
-    });
-  });
-
-  it('does not block observed excess traffic', async () => {
-    jest
-      .mocked(checkRateLimit)
-      .mockResolvedValue({
-        mode: 'observe',
-        outcome: 'would-block',
-        bucket: 'pages',
-      });
-    const response = await run('/matches');
     expect(response?.status).toBe(200);
-    expect(response?.headers.get('X-HaloQuery-RateLimit-Outcome')).toBe(
-      'would-block',
-    );
-    expect(response?.headers.has('Retry-After')).toBe(false);
+    expect((await run('/matches'))?.status).toBe(200);
+    expect(checkRateLimit).not.toHaveBeenCalled();
+    expect(response?.headers.has('X-HaloQuery-RateLimit-Outcome')).toBe(false);
   });
 
   it('preserves the Spartan-token rewrite and strips attribution cookies only from proxy requests', async () => {

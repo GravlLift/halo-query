@@ -186,37 +186,11 @@ Required/optional variables:
 
 ### Request Limits And Upstream Throttling
 
-Fly requests use shared Upstash Redis sliding-window budgets keyed by a SHA-256
-digest of `Fly-Client-IP`. This assumes public requests arrive directly through
-Fly Proxy; `X-Forwarded-For` and browser-reported account identity are not trusted
-for enforcement. Fly supplies `FLY_APP_NAME`; without it, or without the client IP
-or Redis credentials, the limiter fails open. Redis errors and a 500 ms timeout
-also fail open, with an `unavailable` response diagnostic and rate-limited warning.
-No Redis calls are made for health checks, static assets, or CORS preflights.
-
-| Runtime Variable              | Default                    | Purpose                                                                                          |
-| ----------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------ |
-| `RATE_LIMIT_MODE`             | `observe`                  | `observe` records excess traffic without blocking; `enforce` returns 429; `off` disables checks. |
-| `RATE_LIMIT_PREFIX`           | `halo-query:rate-limit:v1` | Shared Redis namespace; use a different prefix for staging or smoke tests.                       |
-| `RATE_LIMIT_PAGES_PER_MINUTE` | `60`                       | Per-IP minute budget for non-proxy dynamic requests, including API routes.                       |
-| `RATE_LIMIT_PAGES_PER_HOUR`   | `1000`                     | Per-IP hourly budget for non-proxy dynamic requests.                                             |
-| `RATE_LIMIT_PROXY_PER_MINUTE` | `2000`                     | Separate per-IP minute budget for `/proxy/*`.                                                    |
-| `RATE_LIMIT_PROXY_PER_HOUR`   | `10000`                    | Separate per-IP hourly budget for `/proxy/*`.                                                    |
-
-The budgets are provisional. Observe normal traffic and shared-IP usage before
-setting `RATE_LIMIT_MODE=enforce` in Fly's runtime configuration. Both windows
-are checked for each eligible request, so account for Redis latency and usage
-costs. Counters are shared across machines and are not cleared by switching modes.
-This is application-level protection, not an edge DDoS filter. Fly concurrency
-settings still control per-machine load independently. Fly health checks use
-`GET /healthz` instead of consuming the root page's budget.
-
-Responses expose `X-HaloQuery-RateLimit-Mode`, `X-HaloQuery-RateLimit-Outcome`, and
-`X-HaloQuery-RateLimit-Bucket`; successful checks also include `X-RateLimit-*`
-budget headers. Enforced 429s are non-cacheable, include `Retry-After` in seconds,
-and provide a JSON message and `repository` URL pointing bulk users to
-https://github.com/GravlLift/halo-query to run their own instance. Self-hosting does
-not remove upstream Halo/Xbox API limits.
+The Redis-backed request limiter is disconnected from middleware to avoid
+per-request Redis costs. Existing `RATE_LIMIT_*` environment variables do not
+enable it. Redis is still used for server-side caching, and upstream Halo/Xbox
+API limits still apply. Fly concurrency settings control per-machine load
+independently; they are not per-user rate limits.
 
 The browser fetcher allows eight concurrent requests and 128 queued requests per
 upstream host in each tab or worker. Known self and other-player match-history
@@ -231,20 +205,6 @@ The shared request policy retries a throttled operation at most three times,
 including MSAL network requests. Aborted requests leave the queue, and queue
 overflow returns a local 429.
 
-When server telemetry is enabled (level 2, 3, or 4), limiter outcomes `would-block`,
-`blocked`, and `unavailable` are retained even on otherwise successful or
-unsampled requests. For example:
-
-```kusto
-requests
-| where timestamp > ago(24h)
-| where tostring(customDimensions['deployment.platform']) == 'fly'
-| extend Outcome = tostring(customDimensions['haloquery.ratelimit.outcome']),
-		 Bucket = tostring(customDimensions['haloquery.ratelimit.bucket'])
-| where Outcome in ('would-block', 'blocked', 'unavailable')
-| summarize Requests = count() by bin(timestamp, 1h), Bucket, Outcome
-```
-
 ### Waypoint Throttling Telemetry
 
 At telemetry levels 2-4, the browser fetcher emits `WaypointThrottled` for each
@@ -253,6 +213,8 @@ started after the last 429. Neither event uses success sampling. No extra reques
 are sent to Waypoint. Local queue overflows and requests outside this fetcher are
 not counted. `source` uses the proxy's limiter outcome: `halo-query` for a local
 block, `upstream` for a forwarded request, `unknown` without a recognized marker.
+With the request limiter disconnected, responses lack this marker and the source
+is `unknown`.
 `relationship` compares the cached Xbox XUID with explicit request targets;
 missing identity, gamertag-only and untargeted requests are `unknown`.
 
