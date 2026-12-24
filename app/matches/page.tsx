@@ -5,6 +5,7 @@ import { Preset } from '../../components/columns';
 import Matches from '../../components/matches';
 import { TelemetryErrorBoundary } from '../../components/telemetry-error-boundary';
 import { appInsights } from '../../lib/application-insights/client';
+import { matchesHydrationSignature } from '../../lib/application-insights/hydration-diagnostics';
 
 /* eslint-disable-next-line */
 export interface MatchesPageProps {
@@ -46,7 +47,7 @@ export default async function MatchesPage(props: MatchesPageProps) {
     } else {
       try {
         columns = BigInt(searchParams.columns);
-      } catch (e) {
+      } catch (_e) {
         appInsights.trackTrace({
           severityLevel: SeverityLevel.Warning,
           message: 'Invalid columns query parameter',
@@ -62,7 +63,7 @@ export default async function MatchesPage(props: MatchesPageProps) {
   if (searchParams.pageSize) {
     try {
       pageSize = parseInt(searchParams.pageSize);
-    } catch (e) {
+    } catch (_e) {
       appInsights.trackTrace({
         severityLevel: SeverityLevel.Warning,
         message: 'Invalid pageSize query parameter',
@@ -73,15 +74,30 @@ export default async function MatchesPage(props: MatchesPageProps) {
     }
   }
 
+  const matchesSignature = matchesHydrationSignature({
+    gamertagCount: gamerTags.length,
+    page,
+    hasFilters: Boolean(searchParams.filters),
+    columns: columns ?? 'Default',
+    pageSize,
+  });
+
   return (
-    <TelemetryErrorBoundary>
-      <Matches
-        gamerTags={gamerTags.join(',')}
-        page={page}
-        filters={searchParams.filters}
-        columns={columns}
-        pageSize={pageSize}
+    <>
+      <span
+        data-halo-matches-config={matchesSignature}
+        hidden
+        aria-hidden="true"
       />
-    </TelemetryErrorBoundary>
+      <TelemetryErrorBoundary>
+        <Matches
+          gamerTags={gamerTags.join(',')}
+          page={page}
+          filters={searchParams.filters}
+          columns={columns}
+          pageSize={pageSize}
+        />
+      </TelemetryErrorBoundary>
+    </>
   );
 }

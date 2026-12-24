@@ -31,6 +31,16 @@ import { breadcrumbs } from '../lib/application-insights/client/breadcrumbs';
 import '../lib/client-polyfills';
 import { isAbortError } from '@gravllift/utilities';
 import { isUnloading } from '../lib/unload';
+import {
+  flushHydrationDiagnostics,
+  type HydrationDiagnostic,
+} from '../lib/application-insights/hydration-diagnostics';
+
+declare global {
+  interface Window {
+    __haloHydrationDiagnostics?: HydrationDiagnostic[];
+  }
+}
 
 function shouldIgnoreError(e: Error) {
   return (
@@ -60,6 +70,15 @@ const PageViewTracker = () => {
 };
 
 export function LayoutClient({ children }: { children: React.ReactNode }) {
+  useEffect(() => {
+    const pending = window.__haloHydrationDiagnostics;
+    if (!pending?.length) return;
+    flushHydrationDiagnostics(pending, (error, properties) => {
+      appInsights.trackException({ exception: error, properties });
+    });
+    window.__haloHydrationDiagnostics = [];
+  }, []);
+
   const errorHandler = useCallback(async (e: Error) => {
     let shouldReload = false;
     if (isRequestError(e) && e.response.status === 401) {

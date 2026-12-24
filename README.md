@@ -217,7 +217,10 @@ transaction messages and generated bundle locations are retained; arbitrary
 error text and method arguments are not.
 Page render errors on matches, player, and leaderboard routes include a React
 component stack when React supplies one. Recoverable root hydration errors are
-not necessarily caught by these boundaries.
+captured before React starts and include a route category, filter presence,
+column/page-size context, viewport size, and a non-sensitive matches configuration
+signature. Recoverable root hydration errors are not necessarily caught by page
+error boundaries.
 
 To resolve a generated browser stack frame, obtain the exact JavaScript asset
 or source map for the telemetry's `service.version` and run, from the repo root:

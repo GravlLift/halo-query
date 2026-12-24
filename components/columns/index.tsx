@@ -96,7 +96,7 @@ export const columnPresets = {
 
 export function getColumnPreset(preset: Preset) {
   return columnPresets[preset].map(
-    (columnName: ColumnName) => columns[columnName]
+    (columnName: ColumnName) => columns[columnName],
   );
 }
 
@@ -108,11 +108,35 @@ export type UseColumnsProps = {
   visibleColumns: (typeof columns)[ColumnName][];
 };
 
+export function getInitialColumnPreset(
+  initialColumns: bigint | Preset | undefined,
+): Preset | 'Custom' {
+  return typeof initialColumns === 'bigint'
+    ? 'Custom'
+    : (initialColumns ?? Preset.Default);
+}
+
+export function getInitialCustomVisibleColumns(
+  initialColumns: bigint | Preset | undefined,
+): ColumnName[] {
+  return typeof initialColumns === 'bigint'
+    ? Object.entries(columns)
+        .filter(([_, col]) => {
+          const columnMask = 1n << BigInt(col.id);
+          return (initialColumns & columnMask) === columnMask;
+        })
+        .map(([name]) => name as ColumnName)
+    : columnPresets[initialColumns ?? Preset.Default];
+}
+
 export function useColumns(
-  initialColumns: bigint | Preset | undefined
+  initialColumns: bigint | Preset | undefined,
 ): UseColumnsProps {
+  const [storedColumnsReady, setStoredColumnsReady] = useState(false);
+
   useEffect(() => {
     if (initialColumns) {
+      setStoredColumnsReady(true);
       return;
     }
 
@@ -135,24 +159,16 @@ export function useColumns(
     if (matchesColumns?.customColumns) {
       setCustomVisibleColumns(matchesColumns.customColumns);
     }
+    setStoredColumnsReady(true);
   }, [initialColumns]);
 
   const [columnPreset, setColumnPreset] = useState<Preset | 'Custom'>(
-    typeof initialColumns === 'bigint' ? 'Custom' : Preset.Default
+    getInitialColumnPreset(initialColumns),
   );
 
   const [customVisibleColumns, setCustomVisibleColumns] = useState<
     ColumnName[]
-  >(
-    typeof initialColumns === 'bigint'
-      ? Object.entries(columns)
-          .filter(([_, col]) => {
-            const columnMask = 1n << BigInt(col.id);
-            return (initialColumns & columnMask) === columnMask;
-          })
-          .map(([name]) => name as ColumnName)
-      : columnPresets[initialColumns ?? Preset.Default]
-  );
+  >(getInitialCustomVisibleColumns(initialColumns));
   const visibleColumns = useMemo((): (typeof columns)[ColumnName][] => {
     let selectedColumnNames: ColumnName[];
     if (columnPreset === 'Custom') {
@@ -164,6 +180,7 @@ export function useColumns(
   }, [columnPreset, customVisibleColumns]);
 
   useEffect(() => {
+    if (!storedColumnsReady) return;
     const existingConfigJSON = localStorageEvent.getItem('matchesColumns');
     const existingConfig = existingConfigJSON
       ? JSON.parse(existingConfigJSON)
@@ -174,11 +191,12 @@ export function useColumns(
       JSON.stringify({
         ...existingConfig,
         preset: columnPreset,
-      })
+      }),
     );
-  }, [columnPreset]);
+  }, [columnPreset, storedColumnsReady]);
 
   useEffect(() => {
+    if (!storedColumnsReady) return;
     const existingConfigJSON = localStorageEvent.getItem('matchesColumns');
     const existingConfig = existingConfigJSON
       ? JSON.parse(existingConfigJSON)
@@ -189,9 +207,9 @@ export function useColumns(
       JSON.stringify({
         ...existingConfig,
         customColumns: customVisibleColumns.filter((name) => columns[name]),
-      })
+      }),
     );
-  }, [customVisibleColumns]);
+  }, [customVisibleColumns, storedColumnsReady]);
 
   return {
     columnPreset,
